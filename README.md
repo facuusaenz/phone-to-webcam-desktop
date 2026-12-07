@@ -51,6 +51,15 @@ Le titre de la fenêtre affiche la résolution, les images par seconde, le débi
 `adb` est cherché dans la variable `ADB`, puis dans `ANDROID_HOME` / `ANDROID_SDK_ROOT`,
 puis dans `%LOCALAPPDATA%\Android\Sdk\platform-tools`, puis à côté de l'exécutable, puis dans le `PATH`.
 
+### Si l'image est lente ou saccadée
+
+- Lance toujours le récepteur compilé en `--release` (`cargo run --release -p ptw-recepteur -- ...`).
+- Si le PC prend plus de 200 ms de retard, le récepteur saute les vieilles images et repart
+  de la dernière image clé. Le nombre d'images sautées s'affiche dans la console.
+- En Wi-Fi, préfère la bande 5 GHz (le PC et le téléphone sur le même réseau 5 GHz) et baisse
+  la qualité dans l'application mobile si le débit affiché dans le titre reste sous le débit demandé.
+- Le câble USB (`--usb`) reste le plus stable.
+
 ### Tester sans téléphone
 
 ```sh
