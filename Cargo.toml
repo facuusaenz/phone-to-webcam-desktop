@@ -1,6 +1,8 @@
 [workspace]
 resolver = "2"
 members = ["camera-virtuelle", "core", "faux-telephone", "image-partagee", "moteur", "recepteur"]
+# L'application Flutter a son propre crate Rust (app/rust), compilé par cargokit.
+exclude = ["app"]
 
 [profile.release]
 opt-level = 3

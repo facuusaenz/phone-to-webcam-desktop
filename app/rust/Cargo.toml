@@ -1,0 +1,17 @@
+[package]
+name = "ptw_pont"
+version = "0.1.0"
+edition = "2021"
+
+# Pont entre l'interface Flutter et le moteur Rust (flutter_rust_bridge).
+[lib]
+crate-type = ["cdylib", "staticlib"]
+
+[dependencies]
+anyhow = "1"
+flutter_rust_bridge = "=2.13.0"
+phone_to_webcam_core = { path = "../../core" }
+ptw_moteur = { path = "../../moteur" }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(frb_expand)'] }

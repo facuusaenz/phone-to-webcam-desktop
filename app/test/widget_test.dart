@@ -1,0 +1,95 @@
+import 'dart:async';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:phone_to_webcam_pc/main.dart';
+import 'package:phone_to_webcam_pc/src/service.dart';
+
+/// Faux service : aucune dépendance au moteur Rust.
+class FauxService implements ServicePc {
+  final evenements = StreamController<EvenementUi>();
+  DestinationUi? derniere;
+  bool deconnecte = false;
+
+  @override
+  int get portParDefaut => 47470;
+
+  @override
+  Future<EtatWebcam> demarrerWebcam() async =>
+      const EtatWebcam(disponible: true, message: 'Webcam « Phone to Webcam » prête');
+
+  @override
+  Future<List<TelephoneWifi>> chercherTelephones(Duration duree) async =>
+      const [TelephoneWifi(nom: 'Pixel de test', adresse: '192.168.1.20', port: 47470)];
+
+  @override
+  Future<List<String>> telephonesUsb() async => const ['ABC123'];
+
+  @override
+  Stream<EvenementUi> connecter(DestinationUi destination) {
+    derniere = destination;
+    return evenements.stream;
+  }
+
+  @override
+  Future<void> deconnecter() async => deconnecte = true;
+
+  @override
+  ImageApercu? apercu(BigInt numeroConnu) => null;
+}
+
+EvenementUi evenement(GenreEvenement genre, {String texte = '', int? batterie}) => EvenementUi(
+      genre: genre,
+      texte: texte,
+      largeur: 1280,
+      hauteur: 720,
+      ips: 30,
+      debitKbps: 4000,
+      latenceMs: 12,
+      sautees: 0,
+      batterie: batterie,
+      enCharge: false,
+    );
+
+void main() {
+  testWidgets('liste les téléphones et se connecte par IP', (tester) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final service = FauxService();
+    await tester.pumpWidget(PhoneToWebcamApp(service: service));
+    await tester.pump();
+
+    expect(find.text('Pixel de test'), findsOneWidget);
+    expect(find.textContaining('ABC123'), findsWidgets);
+
+    await tester.enterText(find.byKey(const Key('champ-ip')), '10.0.0.5');
+    await tester.tap(find.byKey(const Key('bouton-connecter')));
+    await tester.pump();
+
+    expect(service.derniere?.hote, '10.0.0.5');
+    expect(service.derniere?.port, 47470);
+    expect(service.derniere?.usb, isFalse);
+
+    service.evenements.add(evenement(GenreEvenement.connecte, texte: 'Pixel de test (Android 15)'));
+    service.evenements.add(evenement(GenreEvenement.statistiques));
+    service.evenements.add(evenement(GenreEvenement.batterie, batterie: 80));
+    await tester.pump();
+
+    expect(find.text('Connecté'), findsOneWidget);
+    expect(find.textContaining('1280x720'), findsOneWidget);
+    expect(find.textContaining('80 %'), findsOneWidget);
+
+    await tester.ensureVisible(find.byKey(const Key('bouton-deconnecter')));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('bouton-deconnecter')));
+    for (var i = 0; i < 5; i++) {
+      await tester.pump(const Duration(milliseconds: 10));
+    }
+    expect(service.deconnecte, isTrue);
+    expect(find.byKey(const Key('bouton-deconnecter')), findsNothing);
+
+    await tester.pumpWidget(const SizedBox());
+  });
+}
