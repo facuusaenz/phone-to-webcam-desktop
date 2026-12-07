@@ -60,7 +60,8 @@ téléphone, ou tape l'adresse IP affichée sur le téléphone puis « Se connec
 La carte **Qualité / Rotation / Miroir** se règle à tout moment : le débit est envoyé au téléphone
 sans couper la vidéo, la rotation et le miroir sont appliqués par le PC à la webcam et à l'aperçu.
 Pendant la connexion, **Arrière / Avant** change la caméra du téléphone sans arrêter la diffusion
-(c'est aussi possible depuis l'application du téléphone).
+(c'est aussi possible depuis l'application du téléphone), et la carte **Caméra du téléphone** règle
+le zoom, l'exposition, la lampe et la mise au point.
 Si la connexion tombe, l'application se reconnecte seule.
 
 Tests : `flutter test` (interface, avec un faux moteur) et `flutter test integration_test -d windows`
@@ -93,7 +94,7 @@ ptw-recepteur --ip 192.168.1.42 --enregistrer essai.h264
 # Débit demandé au téléphone (kbit/s), téléphone posé en portrait, effet miroir
 ptw-recepteur --usb --debit 8000 --rotation 90 --miroir
 
-# Caméra avant (dans la fenêtre, la touche C passe d'une caméra à l'autre)
+# Caméra avant (dans la fenêtre : C change de caméra, + et - zooment, L allume la lampe)
 ptw-recepteur --usb --camera avant
 ```
 
