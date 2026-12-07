@@ -3,7 +3,7 @@ import 'dart:typed_data';
 import 'rust/api/pc.dart' as pc;
 
 export 'rust/api/pc.dart'
-    show DestinationUi, EtatUsbUi, EtatWebcam, EvenementUi, GenreEvenement, TelephoneUsb, TelephoneWifi;
+    show ControlesUi, DestinationUi, EtatUsbUi, EtatWebcam, EvenementUi, GenreEvenement, TelephoneUsb, TelephoneWifi;
 
 /// Image d'aperçu RGBA.
 class ImageApercu {
@@ -33,6 +33,9 @@ abstract class ServicePc {
 
   /// Passe à la caméra "arriere" ou "avant" du téléphone sans couper la vidéo.
   Future<void> changerCamera(String camera);
+
+  /// Zoom, lampe, exposition, mise au point : seules les valeurs données changent.
+  Future<void> controlerCamera({double? zoom, bool? lampe, int? exposition, bool? miseAuPointAuto});
 }
 
 class ServiceRust implements ServicePc {
@@ -63,6 +66,10 @@ class ServiceRust implements ServicePc {
 
   @override
   Future<void> changerCamera(String camera) => pc.changerCamera(camera: camera);
+
+  @override
+  Future<void> controlerCamera({double? zoom, bool? lampe, int? exposition, bool? miseAuPointAuto}) =>
+      pc.controlerCamera(zoom: zoom, lampe: lampe, exposition: exposition, miseAuPointAuto: miseAuPointAuto);
 
   @override
   ImageApercu? apercu(BigInt numeroConnu) {

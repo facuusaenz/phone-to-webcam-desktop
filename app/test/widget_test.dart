@@ -54,6 +54,12 @@ class FauxService implements ServicePc {
 
   @override
   Future<void> changerCamera(String c) async => camera = c;
+
+  final controlesRecus = <Map<String, Object?>>[];
+
+  @override
+  Future<void> controlerCamera({double? zoom, bool? lampe, int? exposition, bool? miseAuPointAuto}) async =>
+      controlesRecus.add({'zoom': zoom, 'lampe': lampe, 'exposition': exposition, 'map': miseAuPointAuto});
 }
 
 EvenementUi evenement(GenreEvenement genre, {String texte = '', int? batterie, String camera = ''}) => EvenementUi(
@@ -72,7 +78,7 @@ EvenementUi evenement(GenreEvenement genre, {String texte = '', int? batterie, S
 
 void main() {
   testWidgets('liste les téléphones et se connecte par IP', (tester) async {
-    tester.view.physicalSize = const Size(1280, 1400);
+    tester.view.physicalSize = const Size(1280, 2400);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
 
@@ -98,6 +104,42 @@ void main() {
     expect(find.text('Connecté'), findsOneWidget);
     expect(find.textContaining('1280x720'), findsOneWidget);
     expect(find.textContaining('80 %'), findsOneWidget);
+
+    // Contrôles de la caméra.
+    service.evenements.add(EvenementUi(
+      genre: GenreEvenement.controles,
+      texte: '',
+      largeur: 0,
+      hauteur: 0,
+      ips: 0,
+      debitKbps: 0,
+      sautees: 0,
+      enCharge: false,
+      camera: '',
+      controles: const ControlesUi(
+        zoom: 1,
+        zoomMax: 8,
+        lampe: false,
+        lampeDisponible: true,
+        exposition: 0,
+        expositionMin: -12,
+        expositionMax: 12,
+        expositionPas: 1 / 6,
+        miseAuPointAuto: true,
+      ),
+    ));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Caméra du téléphone'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('lampe')));
+    await tester.pump();
+    expect(service.controlesRecus.last['lampe'], isTrue);
+    await tester.drag(find.byKey(const Key('zoom')), const Offset(500, 0));
+    await tester.pump();
+    expect(service.controlesRecus.last['zoom'], 8.0);
+    await tester.tap(find.byKey(const Key('mise-au-point')));
+    await tester.pump();
+    expect(service.controlesRecus.last['map'], isFalse);
 
     // Changement de caméra pendant la diffusion.
     await tester.tap(find.text('Avant'));

@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 836688876;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1849231194;
 
 // Section: executor
 
@@ -217,6 +217,49 @@ fn wire__crate__api__pc__connecter_impl(
                         std::result::Result::Ok(output_ok)
                     })(),
                 )
+            }
+        },
+    )
+}
+fn wire__crate__api__pc__controler_camera_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "controler_camera",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_zoom = <Option<f32>>::sse_decode(&mut deserializer);
+            let api_lampe = <Option<bool>>::sse_decode(&mut deserializer);
+            let api_exposition = <Option<i32>>::sse_decode(&mut deserializer);
+            let api_mise_au_point_auto = <Option<bool>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let output_ok = Ok::<_, ()>({
+                        crate::api::pc::controler_camera(
+                            api_zoom,
+                            api_lampe,
+                            api_exposition,
+                            api_mise_au_point_auto,
+                        );
+                    })?;
+                    std::result::Result::Ok(output_ok)
+                })())
             }
         },
     )
@@ -456,6 +499,32 @@ impl SseDecode for bool {
     }
 }
 
+impl SseDecode for crate::api::pc::ControlesUi {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_zoom = <f32>::sse_decode(deserializer);
+        let mut var_zoomMax = <f32>::sse_decode(deserializer);
+        let mut var_lampe = <bool>::sse_decode(deserializer);
+        let mut var_lampeDisponible = <bool>::sse_decode(deserializer);
+        let mut var_exposition = <i32>::sse_decode(deserializer);
+        let mut var_expositionMin = <i32>::sse_decode(deserializer);
+        let mut var_expositionMax = <i32>::sse_decode(deserializer);
+        let mut var_expositionPas = <f32>::sse_decode(deserializer);
+        let mut var_miseAuPointAuto = <bool>::sse_decode(deserializer);
+        return crate::api::pc::ControlesUi {
+            zoom: var_zoom,
+            zoom_max: var_zoomMax,
+            lampe: var_lampe,
+            lampe_disponible: var_lampeDisponible,
+            exposition: var_exposition,
+            exposition_min: var_expositionMin,
+            exposition_max: var_expositionMax,
+            exposition_pas: var_expositionPas,
+            mise_au_point_auto: var_miseAuPointAuto,
+        };
+    }
+}
+
 impl SseDecode for crate::api::pc::DestinationUi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -511,6 +580,7 @@ impl SseDecode for crate::api::pc::EvenementUi {
         let mut var_batterie = <Option<u32>>::sse_decode(deserializer);
         let mut var_enCharge = <bool>::sse_decode(deserializer);
         let mut var_camera = <String>::sse_decode(deserializer);
+        let mut var_controles = <Option<crate::api::pc::ControlesUi>>::sse_decode(deserializer);
         return crate::api::pc::EvenementUi {
             genre: var_genre,
             texte: var_texte,
@@ -523,6 +593,7 @@ impl SseDecode for crate::api::pc::EvenementUi {
             batterie: var_batterie,
             en_charge: var_enCharge,
             camera: var_camera,
+            controles: var_controles,
         };
     }
 }
@@ -549,6 +620,7 @@ impl SseDecode for crate::api::pc::GenreEvenement {
             7 => crate::api::pc::GenreEvenement::Avertissement,
             8 => crate::api::pc::GenreEvenement::DebitApplique,
             9 => crate::api::pc::GenreEvenement::CameraChangee,
+            10 => crate::api::pc::GenreEvenement::Controles,
             _ => unreachable!("Invalid variant for GenreEvenement: {}", inner),
         };
     }
@@ -618,6 +690,50 @@ impl SseDecode for Option<String> {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         if (<bool>::sse_decode(deserializer)) {
             return Some(<String>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for Option<bool> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<bool>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for Option<crate::api::pc::ControlesUi> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::pc::ControlesUi>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for Option<f32> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<f32>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for Option<i32> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<i32>::sse_decode(deserializer));
         } else {
             return None;
         }
@@ -720,11 +836,12 @@ fn pde_ffi_dispatcher_primary_impl(
         3 => wire__crate__api__pc__changer_debit_impl(port, ptr, rust_vec_len, data_len),
         4 => wire__crate__api__pc__chercher_telephones_impl(port, ptr, rust_vec_len, data_len),
         5 => wire__crate__api__pc__connecter_impl(port, ptr, rust_vec_len, data_len),
-        6 => wire__crate__api__pc__deconnecter_impl(port, ptr, rust_vec_len, data_len),
-        7 => wire__crate__api__pc__demarrer_webcam_impl(port, ptr, rust_vec_len, data_len),
-        8 => wire__crate__api__pc__init_app_impl(port, ptr, rust_vec_len, data_len),
-        9 => wire__crate__api__pc__orienter_impl(port, ptr, rust_vec_len, data_len),
-        11 => wire__crate__api__pc__telephones_usb_impl(port, ptr, rust_vec_len, data_len),
+        6 => wire__crate__api__pc__controler_camera_impl(port, ptr, rust_vec_len, data_len),
+        7 => wire__crate__api__pc__deconnecter_impl(port, ptr, rust_vec_len, data_len),
+        8 => wire__crate__api__pc__demarrer_webcam_impl(port, ptr, rust_vec_len, data_len),
+        9 => wire__crate__api__pc__init_app_impl(port, ptr, rust_vec_len, data_len),
+        10 => wire__crate__api__pc__orienter_impl(port, ptr, rust_vec_len, data_len),
+        12 => wire__crate__api__pc__telephones_usb_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -738,13 +855,38 @@ fn pde_ffi_dispatcher_sync_impl(
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
         1 => wire__crate__api__pc__apercu_impl(ptr, rust_vec_len, data_len),
-        10 => wire__crate__api__pc__port_par_defaut_impl(ptr, rust_vec_len, data_len),
+        11 => wire__crate__api__pc__port_par_defaut_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
 
 // Section: rust2dart
 
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::pc::ControlesUi {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.zoom.into_into_dart().into_dart(),
+            self.zoom_max.into_into_dart().into_dart(),
+            self.lampe.into_into_dart().into_dart(),
+            self.lampe_disponible.into_into_dart().into_dart(),
+            self.exposition.into_into_dart().into_dart(),
+            self.exposition_min.into_into_dart().into_dart(),
+            self.exposition_max.into_into_dart().into_dart(),
+            self.exposition_pas.into_into_dart().into_dart(),
+            self.mise_au_point_auto.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::pc::ControlesUi {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::pc::ControlesUi>
+    for crate::api::pc::ControlesUi
+{
+    fn into_into_dart(self) -> crate::api::pc::ControlesUi {
+        self
+    }
+}
 // Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::pc::DestinationUi {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
@@ -813,6 +955,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::pc::EvenementUi {
             self.batterie.into_into_dart().into_dart(),
             self.en_charge.into_into_dart().into_dart(),
             self.camera.into_into_dart().into_dart(),
+            self.controles.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -839,6 +982,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::pc::GenreEvenement {
             Self::Avertissement => 7.into_dart(),
             Self::DebitApplique => 8.into_dart(),
             Self::CameraChangee => 9.into_dart(),
+            Self::Controles => 10.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -941,6 +1085,21 @@ impl SseEncode for bool {
     }
 }
 
+impl SseEncode for crate::api::pc::ControlesUi {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <f32>::sse_encode(self.zoom, serializer);
+        <f32>::sse_encode(self.zoom_max, serializer);
+        <bool>::sse_encode(self.lampe, serializer);
+        <bool>::sse_encode(self.lampe_disponible, serializer);
+        <i32>::sse_encode(self.exposition, serializer);
+        <i32>::sse_encode(self.exposition_min, serializer);
+        <i32>::sse_encode(self.exposition_max, serializer);
+        <f32>::sse_encode(self.exposition_pas, serializer);
+        <bool>::sse_encode(self.mise_au_point_auto, serializer);
+    }
+}
+
 impl SseEncode for crate::api::pc::DestinationUi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -990,6 +1149,7 @@ impl SseEncode for crate::api::pc::EvenementUi {
         <Option<u32>>::sse_encode(self.batterie, serializer);
         <bool>::sse_encode(self.en_charge, serializer);
         <String>::sse_encode(self.camera, serializer);
+        <Option<crate::api::pc::ControlesUi>>::sse_encode(self.controles, serializer);
     }
 }
 
@@ -1015,6 +1175,7 @@ impl SseEncode for crate::api::pc::GenreEvenement {
                 crate::api::pc::GenreEvenement::Avertissement => 7,
                 crate::api::pc::GenreEvenement::DebitApplique => 8,
                 crate::api::pc::GenreEvenement::CameraChangee => 9,
+                crate::api::pc::GenreEvenement::Controles => 10,
                 _ => {
                     unimplemented!("");
                 }
@@ -1077,6 +1238,46 @@ impl SseEncode for Option<String> {
         <bool>::sse_encode(self.is_some(), serializer);
         if let Some(value) = self {
             <String>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for Option<bool> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <bool>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for Option<crate::api::pc::ControlesUi> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::pc::ControlesUi>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for Option<f32> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <f32>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for Option<i32> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <i32>::sse_encode(value, serializer);
         }
     }
 }

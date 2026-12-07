@@ -54,6 +54,8 @@ class _EcranPrincipalState extends State<EcranPrincipal> {
 
   /// Caméra du téléphone : "arriere", "avant", ou vide si inconnue.
   String _camera = '';
+  /// Contrôles de la caméra annoncés par le téléphone (null : pas encore connus).
+  ControlesUi? _controles;
   StreamSubscription<EvenementUi>? _abonnement;
 
   Timer? _minuteurApercu;
@@ -178,6 +180,8 @@ class _EcranPrincipalState extends State<EcranPrincipal> {
           _camera = e.camera;
         case GenreEvenement.cameraChangee:
           _camera = e.camera;
+        case GenreEvenement.controles:
+          _controles = e.controles;
         case GenreEvenement.debitApplique:
           _debitTelephone = e.debitKbps.round();
         case GenreEvenement.statistiques:
@@ -256,6 +260,20 @@ class _EcranPrincipalState extends State<EcranPrincipal> {
         ),
         const SizedBox(height: 12),
         if (_etat != _Etat.deconnecte) _carteConnexion(context) else ..._choixTelephone(context),
+        if (_etat == _Etat.connecte && _controles != null) ...[
+          const SizedBox(height: 12),
+          _CarteCamera(
+            // Nouvelle carte (valeurs locales remises à zéro) à chaque changement de caméra.
+            key: ValueKey('camera-$_camera'),
+            controles: _controles!,
+            surControle: ({zoom, lampe, exposition, miseAuPointAuto}) => _service.controlerCamera(
+              zoom: zoom,
+              lampe: lampe,
+              exposition: exposition,
+              miseAuPointAuto: miseAuPointAuto,
+            ),
+          ),
+        ],
       ],
     );
   }
@@ -477,6 +495,105 @@ class _CarteWebcam extends StatelessWidget {
 }
 
 /// Qualité (débit) et orientation de l'image, modifiables à tout moment.
+typedef _SurControle = void Function({double? zoom, bool? lampe, int? exposition, bool? miseAuPointAuto});
+
+/// Zoom, lampe, exposition et mise au point de la caméra du téléphone.
+class _CarteCamera extends StatefulWidget {
+  const _CarteCamera({super.key, required this.controles, required this.surControle});
+
+  final ControlesUi controles;
+  final _SurControle surControle;
+
+  @override
+  State<_CarteCamera> createState() => _CarteCameraState();
+}
+
+class _CarteCameraState extends State<_CarteCamera> {
+  // Valeurs pendant qu'on fait glisser un curseur (null : celles du téléphone).
+  double? _zoom;
+  double? _exposition;
+
+  @override
+  void didUpdateWidget(_CarteCamera ancien) {
+    super.didUpdateWidget(ancien);
+    // Le téléphone a confirmé : on reprend ses valeurs (bornées par lui).
+    _zoom = null;
+    _exposition = null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final c = widget.controles;
+    final zoom = (_zoom ?? c.zoom).clamp(1.0, c.zoomMax);
+    final exposition = (_exposition ?? c.exposition.toDouble())
+        .clamp(c.expositionMin.toDouble(), c.expositionMax.toDouble());
+    final ev = exposition * c.expositionPas;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Caméra du téléphone', style: theme.textTheme.titleSmall),
+            if (c.zoomMax > 1.0)
+              Row(children: [
+                const SizedBox(width: 92, child: Text('Zoom')),
+                Expanded(
+                  child: Slider(
+                    key: const Key('zoom'),
+                    min: 1,
+                    max: c.zoomMax,
+                    value: zoom,
+                    label: 'x${zoom.toStringAsFixed(1)}',
+                    divisions: ((c.zoomMax - 1) * 10).round().clamp(1, 1000),
+                    onChanged: (v) => setState(() => _zoom = v),
+                    onChangeEnd: (v) => widget.surControle(zoom: v),
+                  ),
+                ),
+                SizedBox(width: 44, child: Text('x${zoom.toStringAsFixed(1)}')),
+              ]),
+            if (c.expositionMax > c.expositionMin)
+              Row(children: [
+                const SizedBox(width: 92, child: Text('Exposition')),
+                Expanded(
+                  child: Slider(
+                    key: const Key('exposition'),
+                    min: c.expositionMin.toDouble(),
+                    max: c.expositionMax.toDouble(),
+                    value: exposition,
+                    divisions: c.expositionMax - c.expositionMin,
+                    onChanged: (v) => setState(() => _exposition = v),
+                    onChangeEnd: (v) => widget.surControle(exposition: v.round()),
+                  ),
+                ),
+                SizedBox(width: 44, child: Text('${ev >= 0 ? '+' : ''}${ev.toStringAsFixed(1)}')),
+              ]),
+            if (c.lampeDisponible)
+              SwitchListTile(
+                key: const Key('lampe'),
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                title: const Text('Lampe'),
+                value: c.lampe,
+                onChanged: (v) => widget.surControle(lampe: v),
+              ),
+            SwitchListTile(
+              key: const Key('mise-au-point'),
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              title: const Text('Mise au point automatique'),
+              subtitle: const Text('Désactivée : la netteté reste où elle est'),
+              value: c.miseAuPointAuto,
+              onChanged: (v) => widget.surControle(miseAuPointAuto: v),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _CarteReglages extends StatelessWidget {
   const _CarteReglages({
     required this.debitChoisi,

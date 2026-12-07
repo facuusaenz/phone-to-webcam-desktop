@@ -8,7 +8,7 @@ import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `nouveau`, `traduire`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `eq`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `eq`, `fmt`, `from`
 
 int portParDefaut() => RustLib.instance.api.crateApiPcPortParDefaut();
 
@@ -38,6 +38,20 @@ Future<void> deconnecter() => RustLib.instance.api.crateApiPcDeconnecter();
 Future<void> changerDebit({required int kbps}) =>
     RustLib.instance.api.crateApiPcChangerDebit(kbps: kbps);
 
+/// Règle la caméra du téléphone. Seules les valeurs données changent ; le téléphone
+/// répond par un événement `Controles` avec les valeurs retenues.
+Future<void> controlerCamera({
+  double? zoom,
+  bool? lampe,
+  int? exposition,
+  bool? miseAuPointAuto,
+}) => RustLib.instance.api.crateApiPcControlerCamera(
+  zoom: zoom,
+  lampe: lampe,
+  exposition: exposition,
+  miseAuPointAuto: miseAuPointAuto,
+);
+
 /// Passe à la caméra « arriere » ou « avant » du téléphone sans couper la vidéo.
 Future<void> changerCamera({required String camera}) =>
     RustLib.instance.api.crateApiPcChangerCamera(camera: camera);
@@ -50,6 +64,62 @@ Future<void> orienter({required int rotation, required bool miroir}) =>
 /// Dernière image d'aperçu si elle est plus récente que `numero_connu`.
 ImageUi? apercu({required BigInt numeroConnu}) =>
     RustLib.instance.api.crateApiPcApercu(numeroConnu: numeroConnu);
+
+/// Contrôles de la caméra du téléphone : valeurs actuelles et possibilités.
+class ControlesUi {
+  final double zoom;
+  final double zoomMax;
+  final bool lampe;
+  final bool lampeDisponible;
+
+  /// Correction d'exposition en pas de `exposition_pas` EV.
+  final int exposition;
+  final int expositionMin;
+  final int expositionMax;
+  final double expositionPas;
+
+  /// Vrai : mise au point automatique continue ; faux : fixe.
+  final bool miseAuPointAuto;
+
+  const ControlesUi({
+    required this.zoom,
+    required this.zoomMax,
+    required this.lampe,
+    required this.lampeDisponible,
+    required this.exposition,
+    required this.expositionMin,
+    required this.expositionMax,
+    required this.expositionPas,
+    required this.miseAuPointAuto,
+  });
+
+  @override
+  int get hashCode =>
+      zoom.hashCode ^
+      zoomMax.hashCode ^
+      lampe.hashCode ^
+      lampeDisponible.hashCode ^
+      exposition.hashCode ^
+      expositionMin.hashCode ^
+      expositionMax.hashCode ^
+      expositionPas.hashCode ^
+      miseAuPointAuto.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ControlesUi &&
+          runtimeType == other.runtimeType &&
+          zoom == other.zoom &&
+          zoomMax == other.zoomMax &&
+          lampe == other.lampe &&
+          lampeDisponible == other.lampeDisponible &&
+          exposition == other.exposition &&
+          expositionMin == other.expositionMin &&
+          expositionMax == other.expositionMax &&
+          expositionPas == other.expositionPas &&
+          miseAuPointAuto == other.miseAuPointAuto;
+}
 
 /// Où se connecter. `usb` à vrai : câble USB (adb), sinon Wi-Fi vers `hote`.
 class DestinationUi {
@@ -127,6 +197,7 @@ class EvenementUi {
 
   /// Caméra en cours : « arriere » ou « avant » (vide si inconnue).
   final String camera;
+  final ControlesUi? controles;
 
   const EvenementUi({
     required this.genre,
@@ -140,6 +211,7 @@ class EvenementUi {
     this.batterie,
     required this.enCharge,
     required this.camera,
+    this.controles,
   });
 
   @override
@@ -154,7 +226,8 @@ class EvenementUi {
       sautees.hashCode ^
       batterie.hashCode ^
       enCharge.hashCode ^
-      camera.hashCode;
+      camera.hashCode ^
+      controles.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -171,7 +244,8 @@ class EvenementUi {
           sautees == other.sautees &&
           batterie == other.batterie &&
           enCharge == other.enCharge &&
-          camera == other.camera;
+          camera == other.camera &&
+          controles == other.controles;
 }
 
 enum GenreEvenement {
@@ -189,6 +263,9 @@ enum GenreEvenement {
 
   /// Le téléphone est passé à une autre caméra (`camera`).
   cameraChangee,
+
+  /// Contrôles de la caméra connus ou changés (`controles`).
+  controles,
 }
 
 /// Image d'aperçu en RGBA.

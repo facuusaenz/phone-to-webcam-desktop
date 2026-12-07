@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use flutter_rust_bridge::frb;
 use phone_to_webcam_core::{decouverte, usb, PORT_PAR_DEFAUT};
-use ptw_moteur::{Destination, Evenement, Moteur, Orientation, Reglages, Webcam};
+use ptw_moteur::{ControlePc, Controles, Destination, Evenement, Moteur, Orientation, Reglages, Webcam};
 
 use crate::frb_generated::StreamSink;
 
@@ -123,6 +123,8 @@ pub enum GenreEvenement {
     DebitApplique,
     /// Le téléphone est passé à une autre caméra (`camera`).
     CameraChangee,
+    /// Contrôles de la caméra connus ou changés (`controles`).
+    Controles,
 }
 
 /// Événement du moteur, à plat pour rester simple côté Dart.
@@ -140,6 +142,38 @@ pub struct EvenementUi {
     pub en_charge: bool,
     /// Caméra en cours : « arriere » ou « avant » (vide si inconnue).
     pub camera: String,
+    pub controles: Option<ControlesUi>,
+}
+
+/// Contrôles de la caméra du téléphone : valeurs actuelles et possibilités.
+pub struct ControlesUi {
+    pub zoom: f32,
+    pub zoom_max: f32,
+    pub lampe: bool,
+    pub lampe_disponible: bool,
+    /// Correction d'exposition en pas de `exposition_pas` EV.
+    pub exposition: i32,
+    pub exposition_min: i32,
+    pub exposition_max: i32,
+    pub exposition_pas: f32,
+    /// Vrai : mise au point automatique continue ; faux : fixe.
+    pub mise_au_point_auto: bool,
+}
+
+impl From<Controles> for ControlesUi {
+    fn from(c: Controles) -> Self {
+        Self {
+            zoom: c.zoom.max(1.0),
+            zoom_max: c.zoom_max.max(1.0),
+            lampe: c.lampe,
+            lampe_disponible: c.lampe_disponible,
+            exposition: c.exposition,
+            exposition_min: c.exposition_min,
+            exposition_max: c.exposition_max,
+            exposition_pas: c.exposition_pas,
+            mise_au_point_auto: c.mise_au_point != "fixe",
+        }
+    }
 }
 
 impl EvenementUi {
@@ -156,6 +190,7 @@ impl EvenementUi {
             batterie: None,
             en_charge: false,
             camera: String::new(),
+            controles: None,
         }
     }
 }
@@ -190,6 +225,10 @@ fn traduire(ev: Evenement) -> EvenementUi {
         Evenement::WebcamUtilisee(false) => EvenementUi::nouveau(G::WebcamLiberee, String::new()),
         Evenement::Deconnecte { raison } => EvenementUi::nouveau(G::Deconnecte, raison),
         Evenement::Avertissement(a) => EvenementUi::nouveau(G::Avertissement, a),
+        Evenement::Controles(c) => EvenementUi {
+            controles: Some(c.into()),
+            ..EvenementUi::nouveau(G::Controles, String::new())
+        },
         Evenement::CameraChangee(camera) => EvenementUi {
             camera,
             ..EvenementUi::nouveau(G::CameraChangee, String::new())
@@ -244,6 +283,24 @@ pub fn changer_debit(kbps: u32) {
     }
     if let Some(m) = MOTEUR.lock().unwrap().as_ref() {
         m.changer_debit(kbps * 1000);
+    }
+}
+
+/// Règle la caméra du téléphone. Seules les valeurs données changent ; le téléphone
+/// répond par un événement `Controles` avec les valeurs retenues.
+pub fn controler_camera(
+    zoom: Option<f32>,
+    lampe: Option<bool>,
+    exposition: Option<i32>,
+    mise_au_point_auto: Option<bool>,
+) {
+    if let Some(m) = MOTEUR.lock().unwrap().as_ref() {
+        m.controler(ControlePc {
+            zoom,
+            lampe,
+            exposition,
+            mise_au_point: mise_au_point_auto.map(|a| if a { "continue" } else { "fixe" }.to_string()),
+        });
     }
 }
 
