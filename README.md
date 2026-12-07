@@ -3,9 +3,9 @@
 Application PC de Phone to Webcam : elle reçoit la vidéo de la caméra du téléphone (application
 [phone-to-webcam-mobile](https://github.com/facuusaenz/phone-to-webcam-mobile)) en Wi-Fi ou en USB.
 
-> État : **phase 1**. L'application PC (Flutter) trouve le téléphone, affiche la vidéo et, sous
-> Windows 11, l'expose comme webcam « Phone to Webcam » à Zoom, Teams, Discord, OBS, Caméra Windows...
-> Le récepteur en ligne de commande `ptw-recepteur` fait la même chose sans interface.
+> État : **phase 2** (USB Android sans installation, réglages depuis le PC). L'application PC
+> (Flutter) trouve le téléphone, affiche la vidéo et, sous Windows 11, l'expose comme webcam « Phone to Webcam »
+> à Zoom, Teams, Discord, OBS, Caméra Windows... Le récepteur en ligne de commande `ptw-recepteur` fait la même chose sans interface.
 
 ## Contenu
 
@@ -46,9 +46,20 @@ flutter run -d windows        # ou : flutter build windows --release
 Le crate Rust de l'application (`app/rust`) est compilé automatiquement par Flutter. L'exécutable
 publié est `app/build/windows/x64/runner/Release/phone-to-webcam.exe`, avec ses DLL à côté.
 
+**adb embarqué** : au premier build Windows, les platform-tools Android de Google sont téléchargés
+et `adb.exe` (avec `AdbWinApi.dll` et `AdbWinUsbApi.dll`) est copié à côté de l'exécutable. L'USB
+marche donc sans installer les outils Android ; il reste à activer le débogage USB sur le téléphone.
+Options CMake : `-DPTW_EMBARQUER_ADB=OFF` pour ne pas l'embarquer, `-DPTW_PLATFORM_TOOLS=<dossier>`
+pour utiliser un dossier platform-tools déjà présent.
+
 À l'ouverture, l'application démarre la webcam virtuelle (si `ptw_camera.dll` est installée, voir
-plus bas) et cherche les téléphones en Wi-Fi et en USB. Clique sur un téléphone de la liste, ou tape
-l'adresse IP affichée sur le téléphone puis « Se connecter ».
+plus bas) et cherche les téléphones en Wi-Fi et en USB. Choisis **Wi-Fi** ou **USB** en haut de la
+liste (l'application passe d'elle-même en USB quand un téléphone est branché), clique sur un
+téléphone, ou tape l'adresse IP affichée sur le téléphone puis « Se connecter ».
+
+La carte **Qualité / Rotation / Miroir** se règle à tout moment : le débit est envoyé au téléphone
+sans couper la vidéo, la rotation et le miroir sont appliqués par le PC à la webcam et à l'aperçu.
+Si la connexion tombe, l'application se reconnecte seule.
 
 Tests : `flutter test` (interface, avec un faux moteur) et `flutter test integration_test -d windows`
 (démarrage avec le vrai moteur).
@@ -76,13 +87,16 @@ ptw-recepteur --usb
 
 # Enregistrer aussi le flux brut (lisible par VLC)
 ptw-recepteur --ip 192.168.1.42 --enregistrer essai.h264
+
+# Débit demandé au téléphone (kbit/s), téléphone posé en portrait, effet miroir
+ptw-recepteur --usb --debit 8000 --rotation 90 --miroir
 ```
 
 Le titre de la fenêtre affiche la résolution, les images par seconde, le débit et la latence réseau.
 Échap ou la croix ferme la fenêtre. Si la connexion tombe, le récepteur se reconnecte seul.
 
-`adb` est cherché dans la variable `ADB`, puis dans `ANDROID_HOME` / `ANDROID_SDK_ROOT`,
-puis dans `%LOCALAPPDATA%\Android\Sdk\platform-tools`, puis à côté de l'exécutable, puis dans le `PATH`.
+`adb` est cherché dans la variable `ADB`, puis à côté de l'exécutable, puis dans
+`ANDROID_HOME` / `ANDROID_SDK_ROOT`, puis dans `%LOCALAPPDATA%\Android\Sdk\platform-tools`, puis dans le `PATH`.
 
 ## Webcam virtuelle (Windows 11)
 
@@ -124,7 +138,5 @@ cargo run --release -p ptw-recepteur -- --ip 127.0.0.1
 
 ## Suite prévue
 
-1. Phase 2 : USB Android sans installer adb, choix Wi-Fi/USB, réglage du débit, rotation et miroir
-   côté PC.
-2. Décodage matériel (Media Foundation) à la place d'OpenH264.
-3. Webcam virtuelle sous Windows 10 (filtre DirectShow), macOS et Linux.
+1. Décodage matériel (Media Foundation) à la place d'OpenH264.
+2. Webcam virtuelle sous Windows 10 (filtre DirectShow), macOS et Linux.
