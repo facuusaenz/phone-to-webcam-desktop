@@ -118,14 +118,21 @@ impl IMFMediaSource_Impl for Source_Impl {
             let mut desc = None;
             descripteur.GetStreamDescriptorByIndex(0, &mut choisi, &mut desc)?;
             let desc = desc.ok_or_else(|| windows::core::Error::from(E_FAIL))?;
-            let en_cours = flux.est_demarre();
-            if choisi.as_bool() && !en_cours {
+            // Comme l'exemple VirtualCamera de Microsoft : à chaque Start, un flux choisi reçoit
+            // MENewStream (première fois) ou MEUpdatedStream, puis MEStreamStarted, même s'il
+            // tournait déjà. Le Frame Server rappelle Start quand un autre client ouvre la caméra
+            // en mode partagé : sans ces événements, ce client n'obtient aucun flux.
+            let mut deja_choisi = BOOL::default();
+            let mut _notre_desc = None;
+            notre.GetStreamDescriptorByIndex(0, &mut deja_choisi, &mut _notre_desc)?;
+            if choisi.as_bool() {
                 notre.SelectStream(0)?;
                 let inconnu: IUnknown = flux.to_interface();
-                file.QueueEventParamUnk(MENewStream.0 as u32, &GUID::zeroed(), HRESULT(0), &inconnu)?;
+                let evenement = if deja_choisi.as_bool() { MEUpdatedStream } else { MENewStream };
+                file.QueueEventParamUnk(evenement.0 as u32, &GUID::zeroed(), HRESULT(0), &inconnu)?;
                 let type_media = desc.GetMediaTypeHandler()?.GetCurrentMediaType()?;
                 flux.demarrer(Some(&type_media))?;
-            } else if !choisi.as_bool() && en_cours {
+            } else if deja_choisi.as_bool() || flux.est_demarre() {
                 notre.DeselectStream(0)?;
                 flux.arreter()?;
             }

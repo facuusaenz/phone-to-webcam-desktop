@@ -52,21 +52,32 @@ fn type_nv12(largeur: u32, hauteur: u32) -> windows::core::Result<IMFMediaType> 
     }
 }
 
+/// Attributs qui font du flux une caméra couleur partageable entre applications.
+unsafe fn attributs_flux(attributs: &IMFAttributes, index: u32) -> windows::core::Result<()> {
+    unsafe {
+        attributs.SetGUID(&MF_DEVICESTREAM_STREAM_CATEGORY, &PINNAME_VIDEO_CAPTURE)?;
+        attributs.SetUINT32(&MF_DEVICESTREAM_STREAM_ID, index)?;
+        attributs.SetUINT32(&MF_DEVICESTREAM_FRAMESERVER_SHARED, 1)?;
+        attributs.SetUINT32(&MF_DEVICESTREAM_ATTRIBUTE_FRAMESOURCE_TYPES, MFFrameSourceTypes_Color.0 as u32)
+    }
+}
+
 impl Flux {
     pub fn creer(source: IMFMediaSource, index: u32) -> windows::core::Result<ComObject<Flux>> {
         unsafe {
             let mut attributs = None;
             MFCreateAttributes(&mut attributs, 4)?;
             let attributs = attributs.ok_or_else(|| windows::core::Error::from(E_POINTER))?;
-            attributs.SetGUID(&MF_DEVICESTREAM_STREAM_CATEGORY, &PINNAME_VIDEO_CAPTURE)?;
-            attributs.SetUINT32(&MF_DEVICESTREAM_STREAM_ID, index)?;
-            attributs.SetUINT32(&MF_DEVICESTREAM_FRAMESERVER_SHARED, 1)?;
-            attributs.SetUINT32(&MF_DEVICESTREAM_ATTRIBUTE_FRAMESOURCE_TYPES, MFFrameSourceTypes_Color.0 as u32)?;
+            attributs_flux(&attributs, index)?;
 
             let types: Vec<Option<IMFMediaType>> =
                 RESOLUTIONS.iter().map(|&(l, h)| type_nv12(l, h).map(Some)).collect::<Result<_, _>>()?;
             let descripteur = MFCreateStreamDescriptor(index, &types)?;
             descripteur.GetMediaTypeHandler()?.SetCurrentMediaType(types[0].as_ref())?;
+            // Le Frame Server lit aussi ces attributs sur le descripteur de flux : sans eux,
+            // il refuse d'ouvrir la caméra en mode partagé (MF_E_INVALIDREQUEST), qui est le
+            // mode utilisé par l'application Caméra, les navigateurs, Teams...
+            attributs_flux(&descripteur.cast()?, index)?;
             let file = MFCreateEventQueue()?;
 
             Ok(ComObject::new(Flux {
@@ -95,7 +106,13 @@ impl Flux {
 
     pub fn definir_allocateur(&self, allocateur: Option<&IUnknown>) -> windows::core::Result<()> {
         let a = allocateur.ok_or_else(|| windows::core::Error::from(E_POINTER))?;
-        self.etat.lock().unwrap().allocateur = Some(Partage(a.cast()?));
+        let mut e = self.etat.lock().unwrap();
+        // Comme l'exemple de Microsoft : on ne change pas d'allocateur en pleine diffusion,
+        // le premier client s'en sert encore.
+        if e.etat == MF_STREAM_STATE_RUNNING {
+            return Err(MF_E_INVALIDREQUEST.into());
+        }
+        e.allocateur = Some(Partage(a.cast()?));
         Ok(())
     }
 
@@ -123,6 +140,8 @@ impl Flux {
     }
 }
 
+/// Démarre le flux, ou le redémarre s'il tourne déjà (nouveau client, nouveau format).
+/// L'événement MEStreamStarted est toujours envoyé : le pipeline l'attend à chaque Start.
 fn demarrer_verrouille(e: &mut EtatFlux, type_media: Option<&IMFMediaType>) -> windows::core::Result<()> {
     let file = e.file.as_ref().ok_or_else(arrete)?.0.clone();
     unsafe {
@@ -130,13 +149,20 @@ fn demarrer_verrouille(e: &mut EtatFlux, type_media: Option<&IMFMediaType>) -> w
             Some(t) => Some(t.clone()),
             None => e.descripteur.as_ref().and_then(|d| d.GetMediaTypeHandler().ok()?.GetCurrentMediaType().ok()),
         };
+        let mut taille = (e.largeur, e.hauteur);
         if let Some(t) = &type_courant
-            && let Ok(taille) = t.GetUINT64(&MF_MT_FRAME_SIZE) {
-                e.largeur = (taille >> 32) as u32;
-                e.hauteur = taille as u32;
+            && let Ok(t) = t.GetUINT64(&MF_MT_FRAME_SIZE) {
+                taille = ((t >> 32) as u32, t as u32);
             }
-        if let (Some(a), Some(t)) = (&e.allocateur, &type_courant) {
-            a.InitializeSampleAllocator(10, t)?;
+        let change = taille != (e.largeur, e.hauteur);
+        (e.largeur, e.hauteur) = taille;
+        if e.etat != MF_STREAM_STATE_RUNNING || change {
+            if let (Some(a), Some(t)) = (&e.allocateur, &type_courant) {
+                if e.etat == MF_STREAM_STATE_RUNNING {
+                    let _ = a.UninitializeSampleAllocator();
+                }
+                a.InitializeSampleAllocator(10, t)?;
+            }
         }
         file.QueueEventParamVar(MEStreamStarted.0 as u32, &GUID::zeroed(), HRESULT(0), std::ptr::null())?;
     }
@@ -198,6 +224,9 @@ impl IMFMediaStream_Impl for Flux_Impl {
     fn RequestSample(&self, jeton: Ref<IUnknown>) -> windows::core::Result<()> {
         let mut e = self.etat.lock().unwrap();
         let file = e.file.as_ref().ok_or_else(arrete)?.0.clone();
+        if e.etat != MF_STREAM_STATE_RUNNING {
+            return Err(MF_E_INVALIDREQUEST.into());
+        }
         let (largeur, hauteur) = (e.largeur as usize, e.hauteur as usize);
         unsafe {
             let echantillon = match &e.allocateur {
