@@ -3,6 +3,7 @@
 //! Se connecte à l'application mobile (Wi-Fi ou USB), décode le flux H.264
 //! et l'affiche dans une fenêtre. La caméra virtuelle viendra ensuite.
 
+use std::collections::VecDeque;
 use std::fs::File;
 use std::io::Write;
 use std::path::PathBuf;
@@ -15,6 +16,7 @@ use minifb::{Key, ScaleMode, Window, WindowOptions};
 use openh264::decoder::Decoder;
 use openh264::formats::YUVSource;
 use phone_to_webcam_core::connexion::{Connexion, Evenement};
+use phone_to_webcam_core::protocole::ImageVideo;
 use phone_to_webcam_core::{PORT_PAR_DEFAUT, decouverte, usb};
 
 #[derive(Parser, Debug)]
@@ -173,6 +175,19 @@ struct Affichage {
     debut_mesure: Option<Instant>,
     ips_mesurees: f32,
     debit_mesure: f32,
+    /// Images jetées depuis la dernière mesure parce que le PC avait pris du retard.
+    sautees: u32,
+}
+
+/// Retard toléré entre l'image en cours et la plus récente reçue avant de sauter des images.
+const RETARD_MAX: Duration = Duration::from_millis(200);
+
+/// Écart d'horodatage entre la plus ancienne et la plus récente image en attente.
+fn retard(file: &VecDeque<ImageVideo>) -> Duration {
+    match (file.front(), file.back()) {
+        (Some(a), Some(b)) => Duration::from_micros(b.pts_us.saturating_sub(a.pts_us)),
+        _ => Duration::ZERO,
+    }
 }
 
 fn fenetre_fermee(f: &Option<Window>) -> bool {
@@ -190,23 +205,16 @@ fn recevoir(
     let mut attend_cle = true;
     let _ = connexion.emetteur.demander_image_cle();
     aff.debut_mesure = Some(Instant::now());
+    let mut en_attente: VecDeque<ImageVideo> = VecDeque::new();
 
     loop {
         if fenetre_fermee(fenetre) {
             return Ok(FinReception::FenetreFermee);
         }
 
-        // On vide la file : toutes les images doivent passer au décodeur (références H.264),
-        // mais seule la dernière est affichée. Ainsi le retard ne s'accumule pas.
-        let mut nouvelle_image = false;
+        // 1. On récupère tout ce qui est arrivé (au plus 5 ms d'attente si rien n'est là).
         let mut attente = Duration::from_millis(5);
-        let debut_lot = Instant::now();
-        // Au plus ~30 ms de décodage avant de rafraîchir la fenêtre et les statistiques.
-        while debut_lot.elapsed() < Duration::from_millis(30) {
-            let ev = match connexion.evenements.recv_timeout(attente) {
-                Ok(ev) => ev,
-                Err(_) => break,
-            };
+        while let Ok(ev) = connexion.evenements.recv_timeout(attente) {
             attente = Duration::ZERO;
             match ev {
                 Evenement::Video(img) => {
@@ -214,34 +222,7 @@ fn recevoir(
                     if let Some(f) = fichier.as_mut() {
                         f.write_all(&img.donnees)?;
                     }
-                    if attend_cle && !(img.est_cle() || img.est_config()) {
-                        continue;
-                    }
-                    if img.est_cle() {
-                        attend_cle = false;
-                    }
-                    match decodeur.decode(&img.donnees) {
-                        Ok(Some(yuv)) => {
-                            let (l, h) = yuv.dimensions();
-                            if aff.rgb.len() != l * h * 3 {
-                                aff.rgb = vec![0; l * h * 3];
-                                aff.tampon = vec![0; l * h];
-                            }
-                            aff.largeur = l;
-                            aff.hauteur = h;
-                            if fenetre.is_some() {
-                                yuv.write_rgb8(&mut aff.rgb);
-                            }
-                            aff.images += 1;
-                            nouvelle_image = true;
-                        }
-                        Ok(None) => {}
-                        Err(e) => {
-                            eprintln!("Erreur de décodage ({e}), demande d'une image clé");
-                            attend_cle = true;
-                            let _ = connexion.emetteur.demander_image_cle();
-                        }
-                    }
+                    en_attente.push_back(img);
                 }
                 Evenement::Latence(rtt) => aff.latence = Some(rtt / 2),
                 Evenement::Statut(s) => {
@@ -253,14 +234,83 @@ fn recevoir(
             }
         }
 
+        // 2. Si le PC a pris du retard, on saute les vieilles images plutôt que de les
+        //    afficher en différé : on repart de la dernière image clé reçue, ou on
+        //    jette tout et on en demande une nouvelle.
+        if retard(&en_attente) > RETARD_MAX {
+            match en_attente.iter().rposition(|i| i.est_cle()) {
+                Some(p) if p > 0 => {
+                    aff.sautees += p as u32;
+                    en_attente.drain(..p);
+                }
+                Some(_) => {}
+                None => {
+                    aff.sautees += en_attente.len() as u32;
+                    en_attente.clear();
+                    attend_cle = true;
+                    let _ = connexion.emetteur.demander_image_cle();
+                }
+            }
+        }
+
+        // 3. Décodage : toutes les images passent au décodeur (références H.264), mais
+        //    seule la dernière est convertie en RVB et affichée.
+        let mut nouvelle_image = false;
+        let debut_lot = Instant::now();
+        while let Some(img) = en_attente.pop_front() {
+            if attend_cle && !(img.est_cle() || img.est_config()) {
+                aff.sautees += 1;
+                continue;
+            }
+            if img.est_cle() {
+                attend_cle = false;
+            }
+            match decodeur.decode(&img.donnees) {
+                Ok(Some(yuv)) => {
+                    aff.images += 1;
+                    let derniere = en_attente.is_empty() || debut_lot.elapsed() >= Duration::from_millis(30);
+                    if derniere {
+                        let (l, h) = yuv.dimensions();
+                        if aff.rgb.len() != l * h * 3 {
+                            aff.rgb = vec![0; l * h * 3];
+                            aff.tampon = vec![0; l * h];
+                        }
+                        aff.largeur = l;
+                        aff.hauteur = h;
+                        if fenetre.is_some() {
+                            yuv.write_rgb8(&mut aff.rgb);
+                        }
+                        nouvelle_image = true;
+                    }
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    eprintln!("Erreur de décodage ({e}), demande d'une image clé");
+                    attend_cle = true;
+                    let _ = connexion.emetteur.demander_image_cle();
+                }
+            }
+            // Au plus ~30 ms de décodage avant de rafraîchir la fenêtre.
+            if nouvelle_image && debut_lot.elapsed() >= Duration::from_millis(30) {
+                break;
+            }
+        }
+
         // Statistiques toutes les secondes.
         if let Some(d) = aff.debut_mesure {
             let e = d.elapsed();
             if e >= Duration::from_secs(1) {
                 aff.ips_mesurees = aff.images as f32 / e.as_secs_f32();
                 aff.debit_mesure = aff.octets as f32 * 8.0 / 1000.0 / e.as_secs_f32();
+                if aff.sautees > 0 {
+                    eprintln!(
+                        "{} images sautées pour rattraper le retard (réseau ou décodage trop lent)",
+                        aff.sautees
+                    );
+                }
                 aff.images = 0;
                 aff.octets = 0;
+                aff.sautees = 0;
                 aff.debut_mesure = Some(Instant::now());
                 let titre = format!(
                     "Phone to Webcam - {} - {}x{} - {:.0} i/s - {:.0} kbit/s - réseau ~{} ms",
