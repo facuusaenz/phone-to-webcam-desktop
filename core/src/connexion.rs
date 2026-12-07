@@ -39,6 +39,12 @@ impl Emetteur {
         self.envoyer(&Message::nouveau(TypeMessage::Keyframe, Vec::new()))
     }
 
+    /// Règle la caméra : zoom, lampe, exposition, mise au point (message CONTROL).
+    pub fn controler(&self, controle: &ControlePc) -> std::io::Result<()> {
+        let json = serde_json::to_vec(controle).map_err(std::io::Error::other)?;
+        self.envoyer(&Message::nouveau(TypeMessage::Control, json))
+    }
+
     /// Change des réglages du téléphone pendant la diffusion (message CONFIG).
     pub fn configurer(&self, config: &ConfigPc) -> std::io::Result<()> {
         let json = serde_json::to_vec(config).map_err(std::io::Error::other)?;

@@ -25,6 +25,7 @@ use openh264::decoder::Decoder;
 use openh264::formats::YUVSource;
 use phone_to_webcam_core::connexion::{self, Connexion};
 use phone_to_webcam_core::protocole::{ConfigPc, ImageVideo};
+pub use phone_to_webcam_core::protocole::{ControlePc, Controles};
 use phone_to_webcam_core::usb;
 
 pub use orientation::Orientation;
@@ -101,6 +102,8 @@ struct Commandes {
     /// Caméra voulue (None : celle du téléphone), redemandée à chaque connexion.
     camera: Mutex<Option<String>>,
     camera_change: AtomicBool,
+    /// Contrôles de la caméra à envoyer (zoom, lampe...), dans l'ordre.
+    controles: Mutex<Vec<ControlePc>>,
 }
 
 /// Ce que le moteur signale à l'interface.
@@ -112,6 +115,9 @@ pub enum Evenement {
     /// Statistiques, une fois par seconde.
     Statistiques { largeur: u32, hauteur: u32, ips: f32, debit_kbps: f32, latence_ms: Option<u32>, sautees: u32 },
     Batterie { niveau: u32, en_charge: bool },
+    /// Contrôles de la caméra (zoom, lampe...) : possibilités et valeurs actuelles.
+    /// Envoyé à la connexion puis après chaque changement.
+    Controles(Controles),
     /// Le téléphone est passé à une autre caméra (« arriere » ou « avant »).
     CameraChangee(String),
     /// Le téléphone a appliqué ce débit (bit/s), après un changement demandé par le PC.
@@ -164,6 +170,7 @@ impl Moteur {
             orientation: AtomicU32::new(reglages.orientation.coder()),
             camera: Mutex::new(reglages.camera.clone()),
             camera_change: AtomicBool::new(false),
+            controles: Mutex::new(Vec::new()),
         });
         let contexte = Contexte {
             commandes: commandes.clone(),
@@ -195,6 +202,12 @@ impl Moteur {
     pub fn changer_camera(&self, camera: &str) {
         *self.commandes.camera.lock().unwrap() = Some(camera.to_string());
         self.commandes.camera_change.store(true, Ordering::Relaxed);
+    }
+
+    /// Règle la caméra du téléphone (zoom, lampe, exposition, mise au point).
+    /// Le téléphone répond par [`Evenement::Controles`] avec les valeurs retenues.
+    pub fn controler(&self, controle: ControlePc) {
+        self.commandes.controles.lock().unwrap().push(controle);
     }
 
     /// Change la rotation et le miroir, dès l'image suivante.
@@ -301,6 +314,8 @@ impl Contexte {
                 }
             };
             let h = &connexion.hello;
+            // Les contrôles d'avant la connexion n'ont plus de sens pour cette caméra.
+            self.commandes.controles.lock().unwrap().clear();
             (self.signaler)(Evenement::Connecte {
                 appareil: h.appareil.clone(),
                 systeme: h.systeme.clone(),
@@ -310,6 +325,9 @@ impl Contexte {
                 ips: h.ips,
                 debit: h.debit,
             });
+            if let Some(c) = h.controles.clone() {
+                (self.signaler)(Evenement::Controles(c));
+            }
             let raison = match self.recevoir(&connexion) {
                 Ok(r) => r,
                 Err(e) => format!("{e:#}"),
@@ -350,6 +368,10 @@ impl Contexte {
                 let debit = self.commandes.debit.load(Ordering::Relaxed);
                 connexion.emetteur.configurer(&ConfigPc { debit: Some(debit), ..Default::default() })?;
             }
+            let controles = std::mem::take(&mut *self.commandes.controles.lock().unwrap());
+            for c in &controles {
+                connexion.emetteur.controler(c)?;
+            }
             let camera = self.commandes.camera.lock().unwrap().clone();
             if self.commandes.camera_change.swap(false, Ordering::Relaxed)
                 && let Some(camera) = camera
@@ -376,6 +398,9 @@ impl Contexte {
                         {
                             camera_actuelle = c.clone();
                             (self.signaler)(Evenement::CameraChangee(c));
+                        }
+                        if let Some(c) = s.controles {
+                            (self.signaler)(Evenement::Controles(c));
                         }
                         if let Some(d) = s.debit {
                             (self.signaler)(Evenement::DebitApplique(d));

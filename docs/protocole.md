@@ -28,8 +28,8 @@ compatible avec les versions futures.
 | 0x02 | PAIR     | les deux         | code d'appairage                                          | à venir   |
 | 0x03 | CONFIG   | PC → téléphone   | JSON : `debit`, `camera` (faits) ; résolution, i/s (à venir) | en partie |
 | 0x10 | VIDEO    | téléphone → PC   | drapeaux (1 octet) + horodatage µs (8 octets) + H.264 Annex B | fait  |
-| 0x20 | CONTROL  | PC → téléphone   | zoom, mise au point, exposition, lampe                    | à venir   |
-| 0x21 | STATUS   | téléphone → PC   | JSON : `batterie`, `en_charge`, `temperature`, `debit`, `camera`, `largeur`, `hauteur` | fait |
+| 0x20 | CONTROL  | PC → téléphone   | JSON : `zoom`, `lampe`, `exposition`, `mise_au_point`     | fait      |
+| 0x21 | STATUS   | téléphone → PC   | JSON : `batterie`, `en_charge`, `temperature`, `debit`, `camera`, `largeur`, `hauteur`, `controles` | fait |
 | 0x22 | KEYFRAME | PC → téléphone   | vide : demande une image clé                              | fait      |
 | 0x30 | PING     | PC → téléphone   | horodatage du PC en µs (u64 gros-boutiste)                | fait      |
 | 0x31 | PONG     | téléphone → PC   | copie exacte du contenu du PING                           | fait      |
@@ -79,6 +79,23 @@ l'application du téléphone pendant la diffusion.
 
 La rotation et le miroir sont faits côté PC, après le décodage : ils ne passent pas par
 le protocole.
+
+## Contrôles de la caméra (CONTROL)
+
+Le `HELLO` du téléphone contient `controles`, l'état et les possibilités de la caméra :
+
+```json
+{"zoom": 1.0, "zoom_max": 8.0, "lampe": false, "lampe_disponible": true,
+ "exposition": 0, "exposition_min": -12, "exposition_max": 12, "exposition_pas": 0.1667,
+ "mise_au_point": "continue"}
+```
+
+Le PC envoie un `CONTROL` avec les seuls champs à changer, par exemple
+`{"zoom": 2.5, "lampe": true}`. `exposition` est un nombre de pas de `exposition_pas` EV ;
+`mise_au_point` vaut `continue` (automatique) ou `fixe` (la netteté ne bouge plus). Le
+téléphone borne les valeurs, les applique (Camera2 : `CONTROL_ZOOM_RATIO`, `FLASH_MODE_TORCH`,
+`CONTROL_AE_EXPOSURE_COMPENSATION`, `CONTROL_AF_MODE`) puis répond par un `STATUS` avec
+`controles`. Après un changement de caméra, les contrôles repartent de leurs valeurs par défaut.
 
 ## Gestion du retard
 

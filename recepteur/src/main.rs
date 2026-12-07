@@ -14,7 +14,7 @@ use anyhow::{Context, Result, bail};
 use clap::Parser;
 use minifb::{Key, KeyRepeat, ScaleMode, Window, WindowOptions};
 use phone_to_webcam_core::{PORT_PAR_DEFAUT, decouverte};
-use ptw_moteur::{Destination, Evenement, Moteur, Orientation, Reglages, Webcam};
+use ptw_moteur::{ControlePc, Controles, Destination, Evenement, Moteur, Orientation, Reglages, Webcam};
 
 #[derive(Parser, Debug)]
 #[command(name = "ptw-recepteur", version, about = "Utilise la caméra du téléphone comme webcam du PC (Phone to Webcam)")]
@@ -64,7 +64,7 @@ struct Options {
     miroir: bool,
 
     /// Caméra du téléphone à utiliser (par défaut : celle choisie sur le téléphone).
-    /// Dans la fenêtre, la touche C passe de l'une à l'autre.
+    /// Dans la fenêtre : C change de caméra, + et - règlent le zoom, L allume la lampe.
     #[arg(long, value_parser = ["arriere", "avant"])]
     camera: Option<String>,
 }
@@ -130,6 +130,9 @@ fn executer(opts: Options) -> Result<()> {
     // Caméra en cours, pour la touche C de la fenêtre.
     let camera_en_cours = Arc::new(Mutex::new(String::new()));
     let camera_evenements = camera_en_cours.clone();
+    // Contrôles connus, pour les touches + / - (zoom) et L (lampe).
+    let controles_en_cours: Arc<Mutex<Option<Controles>>> = Arc::new(Mutex::new(None));
+    let controles_evenements = controles_en_cours.clone();
     let moteur = Moteur::demarrer(dest, reglages, webcam, move |ev| {
         let texte = match ev {
             Evenement::Connexion { hote, port } => format!("Connexion à {hote}:{port}..."),
@@ -148,6 +151,16 @@ fn executer(opts: Options) -> Result<()> {
                 )
             }
             Evenement::Batterie { niveau, .. } => format!("Batterie du téléphone : {niveau} %"),
+            Evenement::Controles(c) => {
+                *controles_evenements.lock().unwrap() = Some(c.clone());
+                format!(
+                    "Caméra : zoom x{:.1} (max x{:.0}), lampe {}, exposition {}",
+                    c.zoom,
+                    c.zoom_max,
+                    if c.lampe { "allumée" } else { "éteinte" },
+                    c.exposition
+                )
+            }
             Evenement::CameraChangee(c) => {
                 *camera_evenements.lock().unwrap() = c.clone();
                 format!("Caméra du téléphone : {c}")
@@ -208,6 +221,22 @@ fn executer(opts: Options) -> Result<()> {
         if let Some(w) = &fenetre {
             if !w.is_open() || w.is_key_down(Key::Escape) {
                 break;
+            }
+            if let Some(c) = controles_en_cours.lock().unwrap().clone() {
+                let pas = if w.is_key_pressed(Key::Equal, KeyRepeat::Yes) || w.is_key_pressed(Key::NumPadPlus, KeyRepeat::Yes) {
+                    0.5
+                } else if w.is_key_pressed(Key::Minus, KeyRepeat::Yes) || w.is_key_pressed(Key::NumPadMinus, KeyRepeat::Yes) {
+                    -0.5
+                } else {
+                    0.0
+                };
+                if pas != 0.0 {
+                    let zoom = (c.zoom + pas).clamp(1.0, c.zoom_max.max(1.0));
+                    moteur.controler(ControlePc { zoom: Some(zoom), ..Default::default() });
+                }
+                if c.lampe_disponible && w.is_key_pressed(Key::L, KeyRepeat::No) {
+                    moteur.controler(ControlePc { lampe: Some(!c.lampe), ..Default::default() });
+                }
             }
             if w.is_key_pressed(Key::C, KeyRepeat::No) {
                 let autre = if *camera_en_cours.lock().unwrap() == "avant" { "arriere" } else { "avant" };

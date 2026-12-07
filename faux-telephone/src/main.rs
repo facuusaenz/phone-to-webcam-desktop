@@ -53,6 +53,21 @@ fn main() -> Result<()> {
     Ok(())
 }
 
+/// Contrôles simulés, proches de ceux d'un téléphone courant.
+fn controles_initiaux() -> Controles {
+    Controles {
+        zoom: 1.0,
+        zoom_max: 8.0,
+        lampe: false,
+        lampe_disponible: true,
+        exposition: 0,
+        exposition_min: -12,
+        exposition_max: 12,
+        exposition_pas: 1.0 / 6.0,
+        mise_au_point: "continue".into(),
+    }
+}
+
 /// Limites du débit accepté par CONFIG, comme sur le vrai téléphone.
 const DEBIT_MIN: u32 = 250_000;
 const DEBIT_MAX: u32 = 20_000_000;
@@ -77,6 +92,7 @@ fn servir(flux: TcpStream, o: &Options) -> Result<()> {
         ips: o.ips,
         debit,
         cameras: vec!["mire".into()],
+        controles: Some(controles_initiaux()),
     };
     ecrire_message(&mut *ecrivain.lock().unwrap(), &Message::nouveau(TypeMessage::Hello, serde_json::to_vec(&hello)?))?;
 
@@ -89,12 +105,34 @@ fn servir(flux: TcpStream, o: &Options) -> Result<()> {
         let cle = cle_demandee.clone();
         let fini = fini.clone();
         let debit_demande = debit_demande.clone();
+        let mut controles = controles_initiaux();
         thread::spawn(move || {
             while let Ok(m) = lire_message(&mut lecteur) {
                 match m.type_message() {
                     Some(TypeMessage::Keyframe) => cle.store(true, Ordering::Relaxed),
                     Some(TypeMessage::Ping) => {
                         let r = Message::nouveau(TypeMessage::Pong, m.contenu);
+                        if ecrire_message(&mut *ecrivain.lock().unwrap(), &r).is_err() {
+                            break;
+                        }
+                    }
+                    Some(TypeMessage::Control) => {
+                        let Ok(c) = serde_json::from_slice::<ControlePc>(&m.contenu) else { continue };
+                        eprintln!("CONTROL : {c:?}");
+                        if let Some(z) = c.zoom {
+                            controles.zoom = z.clamp(1.0, controles.zoom_max);
+                        }
+                        if let Some(l) = c.lampe {
+                            controles.lampe = l;
+                        }
+                        if let Some(e) = c.exposition {
+                            controles.exposition = e.clamp(controles.exposition_min, controles.exposition_max);
+                        }
+                        if let Some(f) = c.mise_au_point {
+                            controles.mise_au_point = f;
+                        }
+                        let statut = Statut { controles: Some(controles.clone()), ..Statut::default() };
+                        let r = Message::nouveau(TypeMessage::Status, serde_json::to_vec(&statut).unwrap());
                         if ecrire_message(&mut *ecrivain.lock().unwrap(), &r).is_err() {
                             break;
                         }

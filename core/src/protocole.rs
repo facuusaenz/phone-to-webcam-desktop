@@ -105,6 +105,9 @@ pub struct HelloTelephone {
     pub debit: u32,
     #[serde(default)]
     pub cameras: Vec<String>,
+    /// Absent avec une application mobile plus ancienne.
+    #[serde(default)]
+    pub controles: Option<Controles>,
 }
 
 /// HELLO envoyé par le PC.
@@ -127,6 +130,46 @@ pub struct ConfigPc {
     pub camera: Option<String>,
 }
 
+/// CONTROL envoyé par le PC : réglages de la caméra. Seuls les champs présents changent.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct ControlePc {
+    /// Facteur de zoom, de 1 à `Controles::zoom_max`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zoom: Option<f32>,
+    /// Lampe (flash allumé en continu).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lampe: Option<bool>,
+    /// Correction d'exposition, en pas de `Controles::exposition_pas` EV.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exposition: Option<i32>,
+    /// « continue » (automatique) ou « fixe » (garde la mise au point actuelle).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mise_au_point: Option<String>,
+}
+
+/// Valeurs actuelles et possibilités des contrôles de la caméra (HELLO et STATUS).
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct Controles {
+    #[serde(default)]
+    pub zoom: f32,
+    #[serde(default)]
+    pub zoom_max: f32,
+    #[serde(default)]
+    pub lampe: bool,
+    #[serde(default)]
+    pub lampe_disponible: bool,
+    #[serde(default)]
+    pub exposition: i32,
+    #[serde(default)]
+    pub exposition_min: i32,
+    #[serde(default)]
+    pub exposition_max: i32,
+    #[serde(default)]
+    pub exposition_pas: f32,
+    #[serde(default)]
+    pub mise_au_point: String,
+}
+
 /// STATUS envoyé par le téléphone.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Statut {
@@ -146,6 +189,8 @@ pub struct Statut {
     pub largeur: Option<u32>,
     #[serde(default)]
     pub hauteur: Option<u32>,
+    #[serde(default)]
+    pub controles: Option<Controles>,
 }
 
 pub const DRAPEAU_CLE: u8 = 0b0000_0001;
