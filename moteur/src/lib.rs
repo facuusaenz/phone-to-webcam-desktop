@@ -40,12 +40,25 @@ impl Destination {
         match self {
             Destination::Ip { hote, port } => Ok((hote.clone(), *port)),
             Destination::Usb { serie, port } => {
-                let appareils = usb::lister_appareils()?;
+                let tous = usb::lister_appareils_detail()?;
+                let choisi = |a: &&usb::AppareilUsb| serie.as_ref().is_none_or(|s| *s == a.serie);
+                if tous.iter().filter(choisi).any(|a| a.etat == usb::EtatUsb::NonAutorise)
+                    && !tous.iter().filter(choisi).any(|a| a.etat == usb::EtatUsb::Pret)
+                {
+                    bail!("autorise ce PC sur le téléphone (fenêtre « Autoriser le débogage USB ? »).");
+                }
+                let appareils: Vec<String> =
+                    tous.into_iter().filter(|a| a.etat == usb::EtatUsb::Pret).map(|a| a.serie).collect();
                 if appareils.is_empty() {
                     bail!(
                         "aucun téléphone Android détecté par adb. Branche le câble, active le débogage USB \
                          et accepte l'autorisation sur le téléphone."
                     );
+                }
+                if let Some(s) = serie
+                    && !appareils.contains(s)
+                {
+                    bail!("le téléphone {s} n'est plus branché.");
                 }
                 if serie.is_none() && appareils.len() > 1 {
                     bail!("plusieurs téléphones branchés, choisis-en un parmi : {}", appareils.join(", "));
@@ -209,7 +222,15 @@ impl Contexte {
             let connexion = match Connexion::ouvrir(&hote, port, "phone-to-webcam") {
                 Ok(c) => c,
                 Err(e) => {
-                    (self.signaler)(Evenement::Deconnecte { raison: format!("{e:#}") });
+                    let raison = match self.destination {
+                        // Par adb, la connexion locale réussit toujours puis se ferme si
+                        // l'application du téléphone ne diffuse pas : l'erreur brute est obscure.
+                        Destination::Usb { .. } => {
+                            format!("le téléphone ne répond pas : appuie sur Démarrer dans l'application ({e:#})")
+                        }
+                        Destination::Ip { .. } => format!("{e:#}"),
+                    };
+                    (self.signaler)(Evenement::Deconnecte { raison });
                     self.patienter(Duration::from_secs(2));
                     continue;
                 }
@@ -233,6 +254,9 @@ impl Contexte {
             }
             (self.signaler)(Evenement::Deconnecte { raison });
             self.patienter(Duration::from_secs(1));
+        }
+        if let Destination::Usb { serie, port } = &self.destination {
+            usb::retirer_redirection(serie.as_deref(), *port);
         }
     }
 
