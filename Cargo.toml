@@ -1,0 +1,6 @@
+[workspace]
+resolver = "2"
+members = ["core", "faux-telephone", "recepteur"]
+
+[profile.release]
+opt-level = 3
