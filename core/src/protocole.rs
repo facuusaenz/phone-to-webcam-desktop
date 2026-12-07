@@ -1,4 +1,4 @@
-//! Protocole PhoneCam, version 1.
+//! Protocole Phone to Webcam, version 1.
 //!
 //! Chaque message sur la connexion TCP a la forme :
 //!

@@ -1,7 +1,7 @@
-# PhoneCam Desktop
+# Phone to Webcam Desktop
 
-Application PC de PhoneCam : elle reçoit la vidéo de la caméra du téléphone (application
-[phonecam-mobile](https://github.com/facuusaenz/phonecam-mobile)) en Wi-Fi ou en USB.
+Application PC de Phone to Webcam : elle reçoit la vidéo de la caméra du téléphone (application
+[phone-to-webcam-mobile](https://github.com/facuusaenz/phone-to-webcam-mobile)) en Wi-Fi ou en USB.
 
 > État : **premier jalon de la phase 1**. Le récepteur affiche la vidéo dans une fenêtre.
 > La webcam virtuelle Windows (Media Foundation) et l'interface Flutter desktop arrivent ensuite.
@@ -11,7 +11,7 @@ Application PC de PhoneCam : elle reçoit la vidéo de la caméra du téléphone
 | Dossier           | Rôle                                                                 |
 |-------------------|----------------------------------------------------------------------|
 | `core/`           | Cœur Rust partagé : protocole, connexion TCP, découverte mDNS, USB via adb |
-| `recepteur/`      | `phonecam-recepteur` : récepteur simple avec fenêtre d'aperçu        |
+| `recepteur/`      | `ptw-recepteur` : récepteur simple avec fenêtre d'aperçu        |
 | `faux-telephone/` | Simule le téléphone avec une mire animée, pour tester sans téléphone |
 | `docs/`           | [Protocole](docs/protocole.md)                                       |
 
@@ -29,20 +29,20 @@ Les exécutables sont dans `target/release/`.
 
 ## Utiliser
 
-Sur le téléphone, ouvre PhoneCam et appuie sur **Démarrer**. Puis sur le PC :
+Sur le téléphone, ouvre Phone to Webcam et appuie sur **Démarrer**. Puis sur le PC :
 
 ```sh
 # Wi-Fi, en cherchant le téléphone automatiquement (mDNS)
-phonecam-recepteur --chercher
+ptw-recepteur --chercher
 
 # Wi-Fi, avec l'adresse affichée sur le téléphone
-phonecam-recepteur --ip 192.168.1.42
+ptw-recepteur --ip 192.168.1.42
 
 # USB (Android) : débogage USB activé et adb installé
-phonecam-recepteur --usb
+ptw-recepteur --usb
 
 # Enregistrer aussi le flux brut (lisible par VLC)
-phonecam-recepteur --ip 192.168.1.42 --enregistrer essai.h264
+ptw-recepteur --ip 192.168.1.42 --enregistrer essai.h264
 ```
 
 Le titre de la fenêtre affiche la résolution, les images par seconde, le débit et la latence réseau.
@@ -55,7 +55,7 @@ puis dans `%LOCALAPPDATA%\Android\Sdk\platform-tools`, puis à côté de l'exéc
 
 ```sh
 cargo run --release -p faux-telephone
-cargo run --release -p phonecam-recepteur -- --ip 127.0.0.1
+cargo run --release -p ptw-recepteur -- --ip 127.0.0.1
 ```
 
 ## Suite prévue

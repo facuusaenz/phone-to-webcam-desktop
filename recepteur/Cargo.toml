@@ -1,5 +1,5 @@
 [package]
-name = "phonecam-recepteur"
+name = "ptw-recepteur"
 version = "0.1.0"
 edition = "2024"
 
@@ -8,4 +8,4 @@ anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive"] }
 minifb = "0.29.0"
 openh264 = "0.9.10"
-phonecam_core = { version = "0.1.0", path = "../core" }
+phone_to_webcam_core = { version = "0.1.0", path = "../core" }

@@ -1,4 +1,4 @@
-# Protocole PhoneCam, version 1
+# Protocole Phone to Webcam, version 1
 
 Le téléphone est le **serveur** : il écoute sur le port TCP **47470**. Le PC est le **client**.
 
@@ -6,7 +6,7 @@ Le téléphone est le **serveur** : il écoute sur le port TCP **47470**. Le PC 
 - En USB (Android), le PC exécute `adb forward tcp:47470 tcp:47470` puis se connecte à `127.0.0.1:47470`.
   Le protocole est donc identique dans les deux cas.
 
-Le téléphone s'annonce en mDNS / Bonjour avec le type de service `_phonecam._tcp`
+Le téléphone s'annonce en mDNS / Bonjour avec le type de service `_phonetowebcam._tcp`
 et les attributs TXT `nom` (fabricant et modèle) et `proto` (version du protocole).
 
 ## Format des messages
@@ -37,7 +37,7 @@ compatible avec les versions futures.
 
 ## Déroulement d'une connexion
 
-1. Le PC se connecte et envoie `HELLO` : `{"proto": 1, "client": "phonecam-recepteur"}`.
+1. Le PC se connecte et envoie `HELLO` : `{"proto": 1, "client": "ptw-recepteur"}`.
 2. Le téléphone ouvre la caméra et répond `HELLO` :
    ```json
    {"proto": 1, "appareil": "Google Pixel 7", "systeme": "Android 15",

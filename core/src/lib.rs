@@ -1,4 +1,4 @@
-//! Cœur partagé de l'application desktop PhoneCam.
+//! Cœur partagé de l'application desktop Phone to Webcam.
 //!
 //! - [`protocole`] : format des messages échangés avec le téléphone.
 //! - [`connexion`] : client TCP qui reçoit le flux vidéo.
@@ -14,4 +14,4 @@ pub mod usb;
 pub const PORT_PAR_DEFAUT: u16 = 47470;
 
 /// Type de service mDNS annoncé par l'application mobile.
-pub const SERVICE_MDNS: &str = "_phonecam._tcp.local.";
+pub const SERVICE_MDNS: &str = "_phonetowebcam._tcp.local.";

@@ -1,4 +1,4 @@
-//! phonecam-recepteur : récepteur PC simple pour le premier jalon.
+//! ptw-recepteur : récepteur PC simple pour le premier jalon.
 //!
 //! Se connecte à l'application mobile (Wi-Fi ou USB), décode le flux H.264
 //! et l'affiche dans une fenêtre. La caméra virtuelle viendra ensuite.
@@ -14,14 +14,14 @@ use clap::Parser;
 use minifb::{Key, ScaleMode, Window, WindowOptions};
 use openh264::decoder::Decoder;
 use openh264::formats::YUVSource;
-use phonecam_core::connexion::{Connexion, Evenement};
-use phonecam_core::{PORT_PAR_DEFAUT, decouverte, usb};
+use phone_to_webcam_core::connexion::{Connexion, Evenement};
+use phone_to_webcam_core::{PORT_PAR_DEFAUT, decouverte, usb};
 
 #[derive(Parser, Debug)]
 #[command(
-    name = "phonecam-recepteur",
+    name = "ptw-recepteur",
     version,
-    about = "Affiche sur le PC la caméra du téléphone (PhoneCam, premier jalon)"
+    about = "Affiche sur le PC la caméra du téléphone (Phone to Webcam, premier jalon)"
 )]
 struct Options {
     /// Adresse IP du téléphone (affichée dans l'application mobile).
@@ -108,7 +108,7 @@ fn executer(opts: Options) -> Result<()> {
 
     loop {
         println!("Connexion à {hote}:{port}...");
-        let connexion = match Connexion::ouvrir(&hote, port, "phonecam-recepteur") {
+        let connexion = match Connexion::ouvrir(&hote, port, "ptw-recepteur") {
             Ok(c) => c,
             Err(e) => {
                 eprintln!("{e:#}. Nouvel essai dans 2 secondes.");
@@ -134,7 +134,7 @@ fn executer(opts: Options) -> Result<()> {
 
         if fenetre.is_none() && !opts.sans_fenetre {
             let mut w = Window::new(
-                "PhoneCam",
+                "Phone to Webcam",
                 h.largeur.max(320) as usize,
                 h.hauteur.max(240) as usize,
                 WindowOptions { resize: true, scale_mode: ScaleMode::AspectRatioStretch, ..Default::default() },
@@ -263,7 +263,7 @@ fn recevoir(
                 aff.octets = 0;
                 aff.debut_mesure = Some(Instant::now());
                 let titre = format!(
-                    "PhoneCam - {} - {}x{} - {:.0} i/s - {:.0} kbit/s - réseau ~{} ms",
+                    "Phone to Webcam - {} - {}x{} - {:.0} i/s - {:.0} kbit/s - réseau ~{} ms",
                     aff.appareil,
                     aff.largeur,
                     aff.hauteur,

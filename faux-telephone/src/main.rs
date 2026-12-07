@@ -2,7 +2,7 @@
 //!
 //! Sert à tester le récepteur PC sans téléphone :
 //!   faux-telephone            (écoute sur le port 47470)
-//!   phonecam-recepteur --ip 127.0.0.1
+//!   ptw-recepteur --ip 127.0.0.1
 
 use std::io::{BufReader, BufWriter};
 use std::net::{TcpListener, TcpStream};
@@ -16,11 +16,11 @@ use clap::Parser;
 use openh264::OpenH264API;
 use openh264::encoder::{BitRate, Encoder, EncoderConfig, FrameRate, FrameType, IntraFramePeriod};
 use openh264::formats::YUVBuffer;
-use phonecam_core::PORT_PAR_DEFAUT;
-use phonecam_core::protocole::*;
+use phone_to_webcam_core::PORT_PAR_DEFAUT;
+use phone_to_webcam_core::protocole::*;
 
 #[derive(Parser)]
-#[command(about = "Simule l'application mobile PhoneCam avec une mire animée")]
+#[command(about = "Simule l'application mobile Phone to Webcam avec une mire animée")]
 struct Options {
     #[arg(long, default_value_t = PORT_PAR_DEFAUT)]
     port: u16,
