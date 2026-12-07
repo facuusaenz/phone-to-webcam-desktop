@@ -14,7 +14,7 @@ use anyhow::{Context, Result, bail};
 use clap::Parser;
 use minifb::{Key, ScaleMode, Window, WindowOptions};
 use phone_to_webcam_core::{PORT_PAR_DEFAUT, decouverte};
-use ptw_moteur::{Destination, Evenement, Moteur, Reglages, Webcam};
+use ptw_moteur::{Destination, Evenement, Moteur, Orientation, Reglages, Webcam};
 
 #[derive(Parser, Debug)]
 #[command(name = "ptw-recepteur", version, about = "Utilise la caméra du téléphone comme webcam du PC (Phone to Webcam)")]
@@ -50,6 +50,18 @@ struct Options {
     /// Ne crée pas la webcam virtuelle (aperçu seulement).
     #[arg(long)]
     sans_webcam: bool,
+
+    /// Débit demandé au téléphone, en kbit/s (par défaut : celui choisi sur le téléphone).
+    #[arg(long, value_parser = clap::value_parser!(u32).range(250..=20000))]
+    debit: Option<u32>,
+
+    /// Rotation de l'image en degrés, sens horaire.
+    #[arg(long, default_value = "0", value_parser = ["0", "90", "180", "270"])]
+    rotation: String,
+
+    /// Retourne l'image horizontalement (effet miroir).
+    #[arg(long)]
+    miroir: bool,
 }
 
 fn main() {
@@ -101,7 +113,13 @@ fn executer(opts: Options) -> Result<()> {
     };
 
     let (tx, rx) = mpsc::channel::<String>();
-    let reglages = Reglages { enregistrer: opts.enregistrer.clone(), apercu: !opts.sans_fenetre, largeur_apercu_max: 0 };
+    let reglages = Reglages {
+        enregistrer: opts.enregistrer.clone(),
+        apercu: !opts.sans_fenetre,
+        largeur_apercu_max: 0,
+        debit: opts.debit.map(|k| k * 1000),
+        orientation: Orientation::nouvelle(opts.rotation.parse()?, opts.miroir),
+    };
     let mut appareil = String::new();
     let moteur = Moteur::demarrer(dest, reglages, webcam, move |ev| {
         let texte = match ev {
@@ -120,6 +138,7 @@ fn executer(opts: Options) -> Result<()> {
                 )
             }
             Evenement::Batterie { niveau, .. } => format!("Batterie du téléphone : {niveau} %"),
+            Evenement::DebitApplique(d) => format!("Débit du téléphone : {} kbit/s", d / 1000),
             Evenement::WebcamUtilisee(true) => "Webcam virtuelle utilisée par une application : envoi des images".into(),
             Evenement::WebcamUtilisee(false) => "Webcam virtuelle libérée".into(),
             Evenement::Deconnecte { raison } => format!("Déconnecté ({raison}). Nouvel essai..."),

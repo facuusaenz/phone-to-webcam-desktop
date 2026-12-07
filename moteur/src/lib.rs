@@ -5,13 +5,14 @@
 //! reconnexion automatique, décodage H.264, envoi à la webcam virtuelle et préparation
 //! d'une image d'aperçu. L'interface reçoit des [`Evenement`] et lit l'aperçu quand elle veut.
 
+pub mod orientation;
 pub mod webcam;
 
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io::Write;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -20,9 +21,10 @@ use anyhow::{Context, Result, bail};
 use openh264::decoder::Decoder;
 use openh264::formats::YUVSource;
 use phone_to_webcam_core::connexion::{self, Connexion};
-use phone_to_webcam_core::protocole::ImageVideo;
+use phone_to_webcam_core::protocole::{ConfigPc, ImageVideo};
 use phone_to_webcam_core::usb;
 
+pub use orientation::Orientation;
 pub use webcam::Webcam;
 
 /// Où joindre le téléphone.
@@ -78,6 +80,19 @@ pub struct Reglages {
     pub apercu: bool,
     /// Largeur maximale de l'aperçu (0 = taille réelle). Réduit le travail de l'interface.
     pub largeur_apercu_max: usize,
+    /// Débit demandé au téléphone, en bits par seconde (`None` : celui du téléphone).
+    pub debit: Option<u32>,
+    /// Rotation et miroir appliqués à la webcam et à l'aperçu.
+    pub orientation: Orientation,
+}
+
+/// Réglages modifiables pendant que le moteur tourne.
+struct Commandes {
+    /// Débit voulu en bit/s, 0 = celui du téléphone.
+    debit: AtomicU32,
+    /// Le débit a changé et doit être envoyé au téléphone.
+    debit_change: AtomicBool,
+    orientation: AtomicU32,
 }
 
 /// Ce que le moteur signale à l'interface.
@@ -89,6 +104,8 @@ pub enum Evenement {
     /// Statistiques, une fois par seconde.
     Statistiques { largeur: u32, hauteur: u32, ips: f32, debit_kbps: f32, latence_ms: Option<u32>, sautees: u32 },
     Batterie { niveau: u32, en_charge: bool },
+    /// Le téléphone a appliqué ce débit (bit/s), après un changement demandé par le PC.
+    DebitApplique(u32),
     /// Une application utilise (ou n'utilise plus) la webcam virtuelle.
     WebcamUtilisee(bool),
     /// Connexion perdue ou impossible ; le moteur réessaie tout seul.
@@ -111,6 +128,7 @@ pub struct Moteur {
     arret: Arc<AtomicBool>,
     fil: Option<JoinHandle<()>>,
     apercu: Arc<Mutex<Option<Arc<ImageApercu>>>>,
+    commandes: Arc<Commandes>,
 }
 
 impl Moteur {
@@ -130,7 +148,15 @@ impl Moteur {
         };
         let arret = Arc::new(AtomicBool::new(false));
         let apercu = Arc::new(Mutex::new(None));
+        let commandes = Arc::new(Commandes {
+            debit: AtomicU32::new(reglages.debit.unwrap_or(0)),
+            debit_change: AtomicBool::new(false),
+            orientation: AtomicU32::new(reglages.orientation.coder()),
+        });
         let contexte = Contexte {
+            commandes: commandes.clone(),
+            image_tournee: Default::default(),
+            apercu_tourne: Vec::new(),
             destination,
             reglages,
             webcam,
@@ -142,7 +168,19 @@ impl Moteur {
             numero_apercu: 0,
         };
         let fil = thread::Builder::new().name("ptw-moteur".into()).spawn(move || contexte.boucle())?;
-        Ok(Self { arret, fil: Some(fil), apercu })
+        Ok(Self { arret, fil: Some(fil), apercu, commandes })
+    }
+
+    /// Demande au téléphone un autre débit (bit/s), appliqué sans couper la vidéo.
+    /// Il est redemandé à chaque reconnexion.
+    pub fn changer_debit(&self, debit: u32) {
+        self.commandes.debit.store(debit, Ordering::Relaxed);
+        self.commandes.debit_change.store(true, Ordering::Relaxed);
+    }
+
+    /// Change la rotation et le miroir, dès l'image suivante.
+    pub fn orienter(&self, orientation: Orientation) {
+        self.commandes.orientation.store(orientation.coder(), Ordering::Relaxed);
     }
 
     /// Dernière image d'aperçu, si elle est plus récente que `numero_connu`.
@@ -173,6 +211,10 @@ impl Drop for Moteur {
 }
 
 struct Contexte {
+    commandes: Arc<Commandes>,
+    /// Tampons réutilisés pour la rotation et le miroir.
+    image_tournee: orientation::ImageI420,
+    apercu_tourne: Vec<u8>,
     destination: Destination,
     reglages: Reglages,
     webcam: Option<Arc<Mutex<Webcam>>>,
@@ -266,6 +308,8 @@ impl Contexte {
         // Tant qu'on n'a pas vu d'image clé, on ne peut rien décoder.
         let mut attend_cle = true;
         let _ = connexion.emetteur.demander_image_cle();
+        // Le débit choisi sur le PC est redemandé à chaque connexion.
+        self.commandes.debit_change.store(self.commandes.debit.load(Ordering::Relaxed) > 0, Ordering::Relaxed);
         let mut en_attente: VecDeque<ImageVideo> = VecDeque::new();
         let mut stats = Statistiques::nouvelles();
         let mut latence = None;
@@ -273,6 +317,11 @@ impl Contexte {
         let mut rgba = Vec::new();
 
         while !self.arrete() {
+            if self.commandes.debit_change.swap(false, Ordering::Relaxed) {
+                let debit = self.commandes.debit.load(Ordering::Relaxed);
+                connexion.emetteur.configurer(&ConfigPc { debit: Some(debit) })?;
+            }
+
             // 1. On récupère tout ce qui est arrivé (au plus 20 ms d'attente si rien n'est là).
             let mut attente = Duration::from_millis(20);
             while let Ok(ev) = connexion.evenements.recv_timeout(attente) {
@@ -287,6 +336,9 @@ impl Contexte {
                     }
                     connexion::Evenement::Latence(rtt) => latence = Some((rtt / 2).as_millis() as u32),
                     connexion::Evenement::Statut(s) => {
+                        if let Some(d) = s.debit {
+                            (self.signaler)(Evenement::DebitApplique(d));
+                        }
                         if let Some(b) = s.batterie {
                             (self.signaler)(Evenement::Batterie { niveau: b, en_charge: s.en_charge.unwrap_or(false) });
                         }
@@ -333,10 +385,18 @@ impl Contexte {
                         stats.hauteur = h as u32;
                         let derniere = en_attente.is_empty() || debut_lot.elapsed() >= Duration::from_millis(30);
                         if derniere {
-                            self.envoyer_webcam(&yuv);
+                            let o = Orientation::decoder(self.commandes.orientation.load(Ordering::Relaxed));
+                            if o.est_neutre() {
+                                self.envoyer_webcam(&yuv);
+                            } else {
+                                let mut tournee = std::mem::take(&mut self.image_tournee);
+                                tournee.transformer(&yuv, o);
+                                self.envoyer_webcam(&tournee);
+                                self.image_tournee = tournee;
+                            }
                             if self.reglages.apercu && dernier_apercu.elapsed() >= Duration::from_millis(30) {
                                 dernier_apercu = Instant::now();
-                                self.publier_apercu(&yuv, &mut rgba);
+                                self.publier_apercu(&yuv, &mut rgba, o);
                             }
                         }
                     }
@@ -384,17 +444,21 @@ impl Contexte {
         }
     }
 
-    fn publier_apercu(&mut self, yuv: &openh264::decoder::DecodedYUV, rgba: &mut Vec<u8>) {
+    fn publier_apercu(&mut self, yuv: &openh264::decoder::DecodedYUV, rgba: &mut Vec<u8>, o: Orientation) {
         let (l, h) = yuv.dimensions();
         rgba.resize(l * h * 4, 0);
         yuv.write_rgba8(rgba);
         let max = self.reglages.largeur_apercu_max;
-        let (rgba_final, lf, hf) = if max > 0 && l > max {
+        let (mut rgba_final, mut lf, mut hf) = if max > 0 && l > max {
             let hf = h * max / l;
             (reduire_rgba(rgba, l, h, max, hf), max, hf)
         } else {
             (rgba.clone(), l, h)
         };
+        if !o.est_neutre() {
+            (lf, hf) = orientation::transformer_plan(&rgba_final, lf, hf, lf * 4, 4, o, &mut self.apercu_tourne);
+            std::mem::swap(&mut rgba_final, &mut self.apercu_tourne);
+        }
         self.numero_apercu += 1;
         *self.apercu.lock().unwrap() =
             Some(Arc::new(ImageApercu { numero: self.numero_apercu, largeur: lf, hauteur: hf, rgba: rgba_final }));
