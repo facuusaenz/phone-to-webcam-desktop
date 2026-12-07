@@ -101,6 +101,15 @@ fn servir(flux: TcpStream, o: &Options) -> Result<()> {
                     }
                     Some(TypeMessage::Config) => {
                         let Ok(c) = serde_json::from_slice::<ConfigPc>(&m.contenu) else { continue };
+                        if let Some(camera) = c.camera {
+                            eprintln!("CONFIG : caméra {camera}");
+                            cle.store(true, Ordering::Relaxed);
+                            let statut = Statut { camera: Some(camera), ..Statut::default() };
+                            let r = Message::nouveau(TypeMessage::Status, serde_json::to_vec(&statut).unwrap());
+                            if ecrire_message(&mut *ecrivain.lock().unwrap(), &r).is_err() {
+                                break;
+                            }
+                        }
                         if let Some(d) = c.debit {
                             let d = d.clamp(DEBIT_MIN, DEBIT_MAX);
                             eprintln!("CONFIG : débit {} kbit/s", d / 1000);

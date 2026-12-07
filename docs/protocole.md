@@ -26,10 +26,10 @@ compatible avec les versions futures.
 |------|----------|------------------|-----------------------------------------------------------|-----------|
 | 0x01 | HELLO    | les deux         | JSON (voir plus bas)                                      | fait      |
 | 0x02 | PAIR     | les deux         | code d'appairage                                          | à venir   |
-| 0x03 | CONFIG   | PC → téléphone   | JSON : `debit` (fait) ; caméra, résolution, i/s (à venir)  | en partie |
+| 0x03 | CONFIG   | PC → téléphone   | JSON : `debit`, `camera` (faits) ; résolution, i/s (à venir) | en partie |
 | 0x10 | VIDEO    | téléphone → PC   | drapeaux (1 octet) + horodatage µs (8 octets) + H.264 Annex B | fait  |
 | 0x20 | CONTROL  | PC → téléphone   | zoom, mise au point, exposition, lampe                    | à venir   |
-| 0x21 | STATUS   | téléphone → PC   | JSON : `batterie`, `en_charge`, `temperature`, `debit`    | fait      |
+| 0x21 | STATUS   | téléphone → PC   | JSON : `batterie`, `en_charge`, `temperature`, `debit`, `camera`, `largeur`, `hauteur` | fait |
 | 0x22 | KEYFRAME | PC → téléphone   | vide : demande une image clé                              | fait      |
 | 0x30 | PING     | PC → téléphone   | horodatage du PC en µs (u64 gros-boutiste)                | fait      |
 | 0x31 | PONG     | téléphone → PC   | copie exacte du contenu du PING                           | fait      |
@@ -65,6 +65,17 @@ Le téléphone borne la valeur entre 250 kbit/s et 20 Mbit/s, l'applique à l'en
 (`MediaCodec.PARAMETER_KEY_VIDEO_BITRATE` sur Android) et répond tout de suite par un
 `STATUS` contenant `debit`, le débit réellement appliqué. Les champs absents ne changent
 pas. Le PC renvoie son choix à chaque reconnexion.
+
+Il peut aussi changer de caméra sans couper la connexion :
+
+```json
+{"camera": "avant"}
+```
+
+Le téléphone arrête la capture, ouvre l'autre caméra (environ une demi-seconde sans image)
+et redémarre l'encodeur, qui envoie de nouveau SPS/PPS et une image clé. Il envoie ensuite
+un `STATUS` avec `camera`, `largeur` et `hauteur`. Le même changement peut être fait depuis
+l'application du téléphone pendant la diffusion.
 
 La rotation et le miroir sont faits côté PC, après le décodage : ils ne passent pas par
 le protocole.

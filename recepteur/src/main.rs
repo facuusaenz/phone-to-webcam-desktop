@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use clap::Parser;
-use minifb::{Key, ScaleMode, Window, WindowOptions};
+use minifb::{Key, KeyRepeat, ScaleMode, Window, WindowOptions};
 use phone_to_webcam_core::{PORT_PAR_DEFAUT, decouverte};
 use ptw_moteur::{Destination, Evenement, Moteur, Orientation, Reglages, Webcam};
 
@@ -62,6 +62,11 @@ struct Options {
     /// Retourne l'image horizontalement (effet miroir).
     #[arg(long)]
     miroir: bool,
+
+    /// Caméra du téléphone à utiliser (par défaut : celle choisie sur le téléphone).
+    /// Dans la fenêtre, la touche C passe de l'une à l'autre.
+    #[arg(long, value_parser = ["arriere", "avant"])]
+    camera: Option<String>,
 }
 
 fn main() {
@@ -119,13 +124,18 @@ fn executer(opts: Options) -> Result<()> {
         largeur_apercu_max: 0,
         debit: opts.debit.map(|k| k * 1000),
         orientation: Orientation::nouvelle(opts.rotation.parse()?, opts.miroir),
+        camera: opts.camera.clone(),
     };
     let mut appareil = String::new();
+    // Caméra en cours, pour la touche C de la fenêtre.
+    let camera_en_cours = Arc::new(Mutex::new(String::new()));
+    let camera_evenements = camera_en_cours.clone();
     let moteur = Moteur::demarrer(dest, reglages, webcam, move |ev| {
         let texte = match ev {
             Evenement::Connexion { hote, port } => format!("Connexion à {hote}:{port}..."),
             Evenement::Connecte { appareil: a, systeme, camera, largeur, hauteur, ips, debit } => {
                 appareil = a.clone();
+                *camera_evenements.lock().unwrap() = camera.clone();
                 format!("Connecté à {a} ({systeme}) : caméra {camera}, {largeur}x{hauteur}, {ips} i/s, {} kbit/s", debit / 1000)
             }
             Evenement::Statistiques { largeur, hauteur, ips, debit_kbps, latence_ms, sautees } => {
@@ -138,6 +148,10 @@ fn executer(opts: Options) -> Result<()> {
                 )
             }
             Evenement::Batterie { niveau, .. } => format!("Batterie du téléphone : {niveau} %"),
+            Evenement::CameraChangee(c) => {
+                *camera_evenements.lock().unwrap() = c.clone();
+                format!("Caméra du téléphone : {c}")
+            }
             Evenement::DebitApplique(d) => format!("Débit du téléphone : {} kbit/s", d / 1000),
             Evenement::WebcamUtilisee(true) => "Webcam virtuelle utilisée par une application : envoi des images".into(),
             Evenement::WebcamUtilisee(false) => "Webcam virtuelle libérée".into(),
@@ -191,10 +205,16 @@ fn executer(opts: Options) -> Result<()> {
         } else {
             thread::sleep(Duration::from_millis(10));
         }
-        if let Some(w) = &fenetre
-            && (!w.is_open() || w.is_key_down(Key::Escape)) {
+        if let Some(w) = &fenetre {
+            if !w.is_open() || w.is_key_down(Key::Escape) {
                 break;
             }
+            if w.is_key_pressed(Key::C, KeyRepeat::No) {
+                let autre = if *camera_en_cours.lock().unwrap() == "avant" { "arriere" } else { "avant" };
+                println!("Passage à la caméra {autre}...");
+                moteur.changer_camera(autre);
+            }
+        }
     }
     moteur.arreter();
     Ok(())

@@ -121,6 +121,10 @@ pub struct ConfigPc {
     /// Débit cible de l'encodeur, en bits par seconde.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub debit: Option<u32>,
+    /// Caméra à utiliser : "arriere" ou "avant". Le téléphone change de caméra sans
+    /// couper la connexion.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub camera: Option<String>,
 }
 
 /// STATUS envoyé par le téléphone.
@@ -135,6 +139,13 @@ pub struct Statut {
     /// Débit actuel de l'encodeur (bits par seconde), renvoyé aussi après un CONFIG.
     #[serde(default)]
     pub debit: Option<u32>,
+    /// Caméra en cours et taille de l'image (changent après un changement de caméra).
+    #[serde(default)]
+    pub camera: Option<String>,
+    #[serde(default)]
+    pub largeur: Option<u32>,
+    #[serde(default)]
+    pub hauteur: Option<u32>,
 }
 
 pub const DRAPEAU_CLE: u8 = 0b0000_0001;

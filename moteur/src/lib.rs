@@ -84,6 +84,8 @@ pub struct Reglages {
     pub debit: Option<u32>,
     /// Rotation et miroir appliqués à la webcam et à l'aperçu.
     pub orientation: Orientation,
+    /// Caméra demandée au téléphone (« arriere » ou « avant », `None` : la sienne).
+    pub camera: Option<String>,
 }
 
 /// Réglages modifiables pendant que le moteur tourne.
@@ -93,6 +95,9 @@ struct Commandes {
     /// Le débit a changé et doit être envoyé au téléphone.
     debit_change: AtomicBool,
     orientation: AtomicU32,
+    /// Caméra voulue (None : celle du téléphone), redemandée à chaque connexion.
+    camera: Mutex<Option<String>>,
+    camera_change: AtomicBool,
 }
 
 /// Ce que le moteur signale à l'interface.
@@ -104,6 +109,8 @@ pub enum Evenement {
     /// Statistiques, une fois par seconde.
     Statistiques { largeur: u32, hauteur: u32, ips: f32, debit_kbps: f32, latence_ms: Option<u32>, sautees: u32 },
     Batterie { niveau: u32, en_charge: bool },
+    /// Le téléphone est passé à une autre caméra (« arriere » ou « avant »).
+    CameraChangee(String),
     /// Le téléphone a appliqué ce débit (bit/s), après un changement demandé par le PC.
     DebitApplique(u32),
     /// Une application utilise (ou n'utilise plus) la webcam virtuelle.
@@ -152,6 +159,8 @@ impl Moteur {
             debit: AtomicU32::new(reglages.debit.unwrap_or(0)),
             debit_change: AtomicBool::new(false),
             orientation: AtomicU32::new(reglages.orientation.coder()),
+            camera: Mutex::new(reglages.camera.clone()),
+            camera_change: AtomicBool::new(false),
         });
         let contexte = Contexte {
             commandes: commandes.clone(),
@@ -177,6 +186,12 @@ impl Moteur {
     pub fn changer_debit(&self, debit: u32) {
         self.commandes.debit.store(debit, Ordering::Relaxed);
         self.commandes.debit_change.store(true, Ordering::Relaxed);
+    }
+
+    /// Demande au téléphone de passer à la caméra « arriere » ou « avant », sans couper.
+    pub fn changer_camera(&self, camera: &str) {
+        *self.commandes.camera.lock().unwrap() = Some(camera.to_string());
+        self.commandes.camera_change.store(true, Ordering::Relaxed);
     }
 
     /// Change la rotation et le miroir, dès l'image suivante.
@@ -315,16 +330,28 @@ impl Contexte {
         let _ = connexion.emetteur.demander_image_cle();
         // Le débit choisi sur le PC est redemandé à chaque connexion.
         self.commandes.debit_change.store(self.commandes.debit.load(Ordering::Relaxed) > 0, Ordering::Relaxed);
+        // La caméra choisie sur le PC aussi, si ce n'est pas déjà celle du téléphone.
+        let voulue = self.commandes.camera.lock().unwrap().clone();
+        self.commandes
+            .camera_change
+            .store(voulue.is_some_and(|c| c != connexion.hello.camera), Ordering::Relaxed);
         let mut en_attente: VecDeque<ImageVideo> = VecDeque::new();
         let mut stats = Statistiques::nouvelles();
         let mut latence = None;
+        let mut camera_actuelle = connexion.hello.camera.clone();
         let mut dernier_apercu = Instant::now() - Duration::from_secs(1);
         let mut rgba = Vec::new();
 
         while !self.arrete() {
             if self.commandes.debit_change.swap(false, Ordering::Relaxed) {
                 let debit = self.commandes.debit.load(Ordering::Relaxed);
-                connexion.emetteur.configurer(&ConfigPc { debit: Some(debit) })?;
+                connexion.emetteur.configurer(&ConfigPc { debit: Some(debit), ..Default::default() })?;
+            }
+            let camera = self.commandes.camera.lock().unwrap().clone();
+            if self.commandes.camera_change.swap(false, Ordering::Relaxed)
+                && let Some(camera) = camera
+            {
+                connexion.emetteur.configurer(&ConfigPc { camera: Some(camera), ..Default::default() })?;
             }
 
             // 1. On récupère tout ce qui est arrivé (au plus 20 ms d'attente si rien n'est là).
@@ -341,6 +368,12 @@ impl Contexte {
                     }
                     connexion::Evenement::Latence(rtt) => latence = Some((rtt / 2).as_millis() as u32),
                     connexion::Evenement::Statut(s) => {
+                        if let Some(c) = s.camera
+                            && c != camera_actuelle
+                        {
+                            camera_actuelle = c.clone();
+                            (self.signaler)(Evenement::CameraChangee(c));
+                        }
                         if let Some(d) = s.debit {
                             (self.signaler)(Evenement::DebitApplique(d));
                         }
