@@ -1,0 +1,434 @@
+//! Moteur du récepteur Phone to Webcam, partagé par l'outil en ligne de commande
+//! (`ptw-recepteur`) et l'application PC.
+//!
+//! Il tourne dans son propre fil d'exécution : connexion au téléphone (Wi-Fi ou USB),
+//! reconnexion automatique, décodage H.264, envoi à la webcam virtuelle et préparation
+//! d'une image d'aperçu. L'interface reçoit des [`Evenement`] et lit l'aperçu quand elle veut.
+
+pub mod webcam;
+
+use std::collections::VecDeque;
+use std::fs::File;
+use std::io::Write;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result, bail};
+use openh264::decoder::Decoder;
+use openh264::formats::YUVSource;
+use phone_to_webcam_core::connexion::{self, Connexion};
+use phone_to_webcam_core::protocole::ImageVideo;
+use phone_to_webcam_core::usb;
+
+pub use webcam::Webcam;
+
+/// Où joindre le téléphone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Destination {
+    /// Wi-Fi (ou tout réseau IP) : adresse et port du téléphone.
+    Ip { hote: String, port: u16 },
+    /// Câble USB Android : redirection de port avec adb, puis connexion à 127.0.0.1.
+    Usb { serie: Option<String>, port: u16 },
+}
+
+impl Destination {
+    /// Résout la destination en adresse TCP. Pour l'USB, lance `adb forward`.
+    pub fn resoudre(&self) -> Result<(String, u16)> {
+        match self {
+            Destination::Ip { hote, port } => Ok((hote.clone(), *port)),
+            Destination::Usb { serie, port } => {
+                let appareils = usb::lister_appareils()?;
+                if appareils.is_empty() {
+                    bail!(
+                        "aucun téléphone Android détecté par adb. Branche le câble, active le débogage USB \
+                         et accepte l'autorisation sur le téléphone."
+                    );
+                }
+                if serie.is_none() && appareils.len() > 1 {
+                    bail!("plusieurs téléphones branchés, choisis-en un parmi : {}", appareils.join(", "));
+                }
+                usb::rediriger_port(serie.as_deref(), *port, *port)?;
+                Ok(("127.0.0.1".into(), *port))
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Reglages {
+    /// Enregistre aussi le flux H.264 brut dans ce fichier.
+    pub enregistrer: Option<PathBuf>,
+    /// Prépare une image d'aperçu RGBA.
+    pub apercu: bool,
+    /// Largeur maximale de l'aperçu (0 = taille réelle). Réduit le travail de l'interface.
+    pub largeur_apercu_max: usize,
+}
+
+/// Ce que le moteur signale à l'interface.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Evenement {
+    /// Tentative de connexion en cours.
+    Connexion { hote: String, port: u16 },
+    Connecte { appareil: String, systeme: String, camera: String, largeur: u32, hauteur: u32, ips: u32, debit: u32 },
+    /// Statistiques, une fois par seconde.
+    Statistiques { largeur: u32, hauteur: u32, ips: f32, debit_kbps: f32, latence_ms: Option<u32>, sautees: u32 },
+    Batterie { niveau: u32, en_charge: bool },
+    /// Une application utilise (ou n'utilise plus) la webcam virtuelle.
+    WebcamUtilisee(bool),
+    /// Connexion perdue ou impossible ; le moteur réessaie tout seul.
+    Deconnecte { raison: String },
+    /// Problème non bloquant à afficher.
+    Avertissement(String),
+}
+
+/// Image d'aperçu, en RGBA 8 bits.
+#[derive(Debug, Clone)]
+pub struct ImageApercu {
+    pub numero: u64,
+    pub largeur: usize,
+    pub hauteur: usize,
+    pub rgba: Vec<u8>,
+}
+
+/// Moteur en marche. L'arrêter avec [`Moteur::arreter`] (ou en le laissant tomber).
+pub struct Moteur {
+    arret: Arc<AtomicBool>,
+    fil: Option<JoinHandle<()>>,
+    apercu: Arc<Mutex<Option<Arc<ImageApercu>>>>,
+}
+
+impl Moteur {
+    /// Démarre le moteur. `webcam` est partagée : elle survit aux connexions et au moteur.
+    pub fn demarrer<F>(
+        destination: Destination,
+        reglages: Reglages,
+        webcam: Option<Arc<Mutex<Webcam>>>,
+        sur_evenement: F,
+    ) -> Result<Self>
+    where
+        F: FnMut(Evenement) + Send + 'static,
+    {
+        let fichier = match &reglages.enregistrer {
+            Some(p) => Some(File::create(p).with_context(|| format!("création de {}", p.display()))?),
+            None => None,
+        };
+        let arret = Arc::new(AtomicBool::new(false));
+        let apercu = Arc::new(Mutex::new(None));
+        let contexte = Contexte {
+            destination,
+            reglages,
+            webcam,
+            fichier,
+            arret: arret.clone(),
+            apercu: apercu.clone(),
+            signaler: Box::new(sur_evenement),
+            webcam_utilisee: false,
+            numero_apercu: 0,
+        };
+        let fil = thread::Builder::new().name("ptw-moteur".into()).spawn(move || contexte.boucle())?;
+        Ok(Self { arret, fil: Some(fil), apercu })
+    }
+
+    /// Dernière image d'aperçu, si elle est plus récente que `numero_connu`.
+    pub fn apercu_depuis(&self, numero_connu: u64) -> Option<Arc<ImageApercu>> {
+        self.apercu.lock().unwrap().as_ref().filter(|i| i.numero > numero_connu).cloned()
+    }
+
+    pub fn est_arrete(&self) -> bool {
+        self.fil.as_ref().is_none_or(|f| f.is_finished())
+    }
+
+    pub fn arreter(mut self) {
+        self.arreter_interne();
+    }
+
+    fn arreter_interne(&mut self) {
+        self.arret.store(true, Ordering::Relaxed);
+        if let Some(f) = self.fil.take() {
+            let _ = f.join();
+        }
+    }
+}
+
+impl Drop for Moteur {
+    fn drop(&mut self) {
+        self.arreter_interne();
+    }
+}
+
+struct Contexte {
+    destination: Destination,
+    reglages: Reglages,
+    webcam: Option<Arc<Mutex<Webcam>>>,
+    fichier: Option<File>,
+    arret: Arc<AtomicBool>,
+    apercu: Arc<Mutex<Option<Arc<ImageApercu>>>>,
+    signaler: Box<dyn FnMut(Evenement) + Send>,
+    webcam_utilisee: bool,
+    numero_apercu: u64,
+}
+
+/// Retard toléré entre l'image en cours et la plus récente reçue avant de sauter des images.
+const RETARD_MAX: Duration = Duration::from_millis(200);
+
+/// Écart d'horodatage entre la plus ancienne et la plus récente image en attente.
+fn retard(file: &VecDeque<ImageVideo>) -> Duration {
+    match (file.front(), file.back()) {
+        (Some(a), Some(b)) => Duration::from_micros(b.pts_us.saturating_sub(a.pts_us)),
+        _ => Duration::ZERO,
+    }
+}
+
+impl Contexte {
+    fn arrete(&self) -> bool {
+        self.arret.load(Ordering::Relaxed)
+    }
+
+    /// Attend `duree` en restant réactif à l'arrêt.
+    fn patienter(&self, duree: Duration) {
+        let fin = Instant::now() + duree;
+        while !self.arrete() && Instant::now() < fin {
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    fn boucle(mut self) {
+        while !self.arrete() {
+            let (hote, port) = match self.destination.resoudre() {
+                Ok(d) => d,
+                Err(e) => {
+                    (self.signaler)(Evenement::Deconnecte { raison: format!("{e:#}") });
+                    self.patienter(Duration::from_secs(2));
+                    continue;
+                }
+            };
+            (self.signaler)(Evenement::Connexion { hote: hote.clone(), port });
+            let connexion = match Connexion::ouvrir(&hote, port, "phone-to-webcam") {
+                Ok(c) => c,
+                Err(e) => {
+                    (self.signaler)(Evenement::Deconnecte { raison: format!("{e:#}") });
+                    self.patienter(Duration::from_secs(2));
+                    continue;
+                }
+            };
+            let h = &connexion.hello;
+            (self.signaler)(Evenement::Connecte {
+                appareil: h.appareil.clone(),
+                systeme: h.systeme.clone(),
+                camera: h.camera.clone(),
+                largeur: h.largeur,
+                hauteur: h.hauteur,
+                ips: h.ips,
+                debit: h.debit,
+            });
+            let raison = match self.recevoir(&connexion) {
+                Ok(r) => r,
+                Err(e) => format!("{e:#}"),
+            };
+            if self.arrete() {
+                break;
+            }
+            (self.signaler)(Evenement::Deconnecte { raison });
+            self.patienter(Duration::from_secs(1));
+        }
+    }
+
+    /// Reçoit et décode jusqu'à la coupure ou l'arrêt. Renvoie la raison de la fin.
+    fn recevoir(&mut self, connexion: &Connexion) -> Result<String> {
+        let mut decodeur = Decoder::new().context("création du décodeur H.264")?;
+        // Tant qu'on n'a pas vu d'image clé, on ne peut rien décoder.
+        let mut attend_cle = true;
+        let _ = connexion.emetteur.demander_image_cle();
+        let mut en_attente: VecDeque<ImageVideo> = VecDeque::new();
+        let mut stats = Statistiques::nouvelles();
+        let mut latence = None;
+        let mut dernier_apercu = Instant::now() - Duration::from_secs(1);
+        let mut rgba = Vec::new();
+
+        while !self.arrete() {
+            // 1. On récupère tout ce qui est arrivé (au plus 20 ms d'attente si rien n'est là).
+            let mut attente = Duration::from_millis(20);
+            while let Ok(ev) = connexion.evenements.recv_timeout(attente) {
+                attente = Duration::ZERO;
+                match ev {
+                    connexion::Evenement::Video(img) => {
+                        stats.octets += img.donnees.len() as u64;
+                        if let Some(f) = self.fichier.as_mut() {
+                            f.write_all(&img.donnees)?;
+                        }
+                        en_attente.push_back(img);
+                    }
+                    connexion::Evenement::Latence(rtt) => latence = Some((rtt / 2).as_millis() as u32),
+                    connexion::Evenement::Statut(s) => {
+                        if let Some(b) = s.batterie {
+                            (self.signaler)(Evenement::Batterie { niveau: b, en_charge: s.en_charge.unwrap_or(false) });
+                        }
+                    }
+                    connexion::Evenement::Fermee(r) => return Ok(r),
+                }
+            }
+
+            // 2. Si le PC a pris du retard, on saute les vieilles images plutôt que de les
+            //    afficher en différé : on repart de la dernière image clé reçue, ou on
+            //    jette tout et on en demande une nouvelle.
+            if retard(&en_attente) > RETARD_MAX {
+                match en_attente.iter().rposition(|i| i.est_cle()) {
+                    Some(p) if p > 0 => {
+                        stats.sautees += p as u32;
+                        en_attente.drain(..p);
+                    }
+                    Some(_) => {}
+                    None => {
+                        stats.sautees += en_attente.len() as u32;
+                        en_attente.clear();
+                        attend_cle = true;
+                        let _ = connexion.emetteur.demander_image_cle();
+                    }
+                }
+            }
+
+            // 3. Décodage : toutes les images passent au décodeur (références H.264), mais
+            //    seule la plus récente va à la webcam et à l'aperçu.
+            let debut_lot = Instant::now();
+            while let Some(img) = en_attente.pop_front() {
+                if attend_cle && !(img.est_cle() || img.est_config()) {
+                    stats.sautees += 1;
+                    continue;
+                }
+                if img.est_cle() {
+                    attend_cle = false;
+                }
+                match decodeur.decode(&img.donnees) {
+                    Ok(Some(yuv)) => {
+                        stats.images += 1;
+                        let (l, h) = yuv.dimensions();
+                        stats.largeur = l as u32;
+                        stats.hauteur = h as u32;
+                        let derniere = en_attente.is_empty() || debut_lot.elapsed() >= Duration::from_millis(30);
+                        if derniere {
+                            self.envoyer_webcam(&yuv);
+                            if self.reglages.apercu && dernier_apercu.elapsed() >= Duration::from_millis(30) {
+                                dernier_apercu = Instant::now();
+                                self.publier_apercu(&yuv, &mut rgba);
+                            }
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(e) => {
+                        (self.signaler)(Evenement::Avertissement(format!(
+                            "erreur de décodage ({e}), demande d'une image clé"
+                        )));
+                        attend_cle = true;
+                        let _ = connexion.emetteur.demander_image_cle();
+                    }
+                }
+                if debut_lot.elapsed() >= Duration::from_millis(30) {
+                    break;
+                }
+            }
+
+            // 4. Statistiques toutes les secondes.
+            let e = stats.debut.elapsed();
+            if e >= Duration::from_secs(1) {
+                (self.signaler)(Evenement::Statistiques {
+                    largeur: stats.largeur,
+                    hauteur: stats.hauteur,
+                    ips: stats.images as f32 / e.as_secs_f32(),
+                    debit_kbps: stats.octets as f32 * 8.0 / 1000.0 / e.as_secs_f32(),
+                    latence_ms: latence,
+                    sautees: stats.sautees,
+                });
+                stats = Statistiques { largeur: stats.largeur, hauteur: stats.hauteur, ..Statistiques::nouvelles() };
+            }
+        }
+        Ok("arrêt demandé".into())
+    }
+
+    fn envoyer_webcam(&mut self, yuv: &impl YUVSource) {
+        let Some(w) = &self.webcam else { return };
+        let utilisee = {
+            let mut w = w.lock().unwrap();
+            w.envoyer(yuv);
+            w.est_utilisee()
+        };
+        if utilisee != self.webcam_utilisee {
+            self.webcam_utilisee = utilisee;
+            (self.signaler)(Evenement::WebcamUtilisee(utilisee));
+        }
+    }
+
+    fn publier_apercu(&mut self, yuv: &openh264::decoder::DecodedYUV, rgba: &mut Vec<u8>) {
+        let (l, h) = yuv.dimensions();
+        rgba.resize(l * h * 4, 0);
+        yuv.write_rgba8(rgba);
+        let max = self.reglages.largeur_apercu_max;
+        let (rgba_final, lf, hf) = if max > 0 && l > max {
+            let hf = h * max / l;
+            (reduire_rgba(rgba, l, h, max, hf), max, hf)
+        } else {
+            (rgba.clone(), l, h)
+        };
+        self.numero_apercu += 1;
+        *self.apercu.lock().unwrap() =
+            Some(Arc::new(ImageApercu { numero: self.numero_apercu, largeur: lf, hauteur: hf, rgba: rgba_final }));
+    }
+}
+
+struct Statistiques {
+    debut: Instant,
+    images: u32,
+    octets: u64,
+    sautees: u32,
+    largeur: u32,
+    hauteur: u32,
+}
+
+impl Statistiques {
+    fn nouvelles() -> Self {
+        Self { debut: Instant::now(), images: 0, octets: 0, sautees: 0, largeur: 0, hauteur: 0 }
+    }
+}
+
+/// Réduction RGBA au plus proche voisin.
+pub fn reduire_rgba(src: &[u8], ls: usize, hs: usize, ld: usize, hd: usize) -> Vec<u8> {
+    let mut dest = vec![0u8; ld * hd * 4];
+    if ld == 0 || hd == 0 {
+        return dest;
+    }
+    let colonnes: Vec<usize> = (0..ld).map(|x| x * ls / ld * 4).collect();
+    for y in 0..hd {
+        let ligne = &src[(y * hs / hd) * ls * 4..];
+        let d = &mut dest[y * ld * 4..(y + 1) * ld * 4];
+        for (px, &xs) in d.chunks_exact_mut(4).zip(&colonnes) {
+            px.copy_from_slice(&ligne[xs..xs + 4]);
+        }
+    }
+    dest
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reduction_rgba() {
+        // 4x2 : colonnes rouges et bleues alternées, réduites à 2x1.
+        let mut src = Vec::new();
+        for _ in 0..2 {
+            for x in 0..4 {
+                src.extend_from_slice(if x % 2 == 0 { &[255, 0, 0, 255] } else { &[0, 0, 255, 255] });
+            }
+        }
+        let d = reduire_rgba(&src, 4, 2, 2, 1);
+        assert_eq!(d, vec![255, 0, 0, 255, 255, 0, 0, 255]);
+    }
+
+    #[test]
+    fn destination_ip() {
+        let d = Destination::Ip { hote: "192.168.1.2".into(), port: 47470 };
+        assert_eq!(d.resoudre().unwrap(), ("192.168.1.2".to_string(), 47470));
+    }
+}

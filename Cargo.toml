@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["camera-virtuelle","core", "faux-telephone", "image-partagee", "recepteur"]
+members = ["camera-virtuelle", "core", "faux-telephone", "image-partagee", "moteur", "recepteur"]
 
 [profile.release]
 opt-level = 3

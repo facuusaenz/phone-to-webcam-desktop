@@ -1,4 +1,4 @@
-//! Webcam virtuelle Windows : le récepteur la crée et y envoie les images décodées.
+//! Webcam virtuelle Windows : le moteur la crée et y envoie les images décodées.
 //!
 //! La webcam elle-même est la DLL `ptw_camera.dll` (crate `camera-virtuelle`), qui doit être
 //! installée une fois en administrateur (voir le README). Ici, on demande à Windows de créer
@@ -21,6 +21,10 @@ impl Webcam {
     }
 
     pub fn envoyer(&mut self, _image: &impl YUVSource) {}
+
+    pub fn est_utilisee(&self) -> bool {
+        false
+    }
 }
 
 #[cfg(windows)]
@@ -83,7 +87,15 @@ mod windows_impl {
         avertie: bool,
     }
 
+    // IMFVirtualCamera est un objet libre de threads : on peut le déplacer dans le fil du moteur.
+    unsafe impl Send for Webcam {}
+
     impl Webcam {
+        /// Indique si une application utilise la webcam (la mémoire partagée est ouverte).
+        pub fn est_utilisee(&self) -> bool {
+            self.memoire.is_some()
+        }
+
         /// Crée la webcam « Phone to Webcam ». Elle disparaît quand le récepteur se ferme.
         pub fn demarrer() -> Result<Self> {
             unsafe {
@@ -110,8 +122,7 @@ mod windows_impl {
                 self.dernier_essai = Some(maintenant);
                 match MemoirePartagee::ouvrir() {
                     Ok(m) => {
-                        println!("Webcam virtuelle utilisée par une application : envoi des images");
-                        self.memoire = Some(m);
+                                                self.memoire = Some(m);
                     }
                     Err(_) => return,
                 }

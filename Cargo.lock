@@ -577,10 +577,8 @@ dependencies = [
  "anyhow",
  "clap",
  "minifb",
- "openh264",
  "phone_to_webcam_core",
- "ptw_image_partagee",
- "windows",
+ "ptw_moteur",
 ]
 
 [[package]]
@@ -596,6 +594,17 @@ dependencies = [
 name = "ptw_image_partagee"
 version = "0.1.0"
 dependencies = [
+ "windows",
+]
+
+[[package]]
+name = "ptw_moteur"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "openh264",
+ "phone_to_webcam_core",
+ "ptw_image_partagee",
  "windows",
 ]
 

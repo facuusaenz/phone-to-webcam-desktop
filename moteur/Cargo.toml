@@ -1,0 +1,13 @@
+[package]
+name = "ptw_moteur"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1.0.105"
+openh264 = "0.9.10"
+phone_to_webcam_core = { version = "0.1.0", path = "../core" }
+ptw_image_partagee = { version = "0.1.0", path = "../image-partagee" }
+
+[target."cfg(windows)".dependencies]
+windows = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_LibraryLoader"] }
