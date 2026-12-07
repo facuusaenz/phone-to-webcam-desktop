@@ -3,16 +3,18 @@
 Application PC de Phone to Webcam : elle reçoit la vidéo de la caméra du téléphone (application
 [phone-to-webcam-mobile](https://github.com/facuusaenz/phone-to-webcam-mobile)) en Wi-Fi ou en USB.
 
-> État : **phase 1**. Le récepteur affiche la vidéo dans une fenêtre et, sous Windows 11, l'expose
-> comme webcam « Phone to Webcam » à Zoom, Teams, Discord, OBS, Caméra Windows...
-> L'interface Flutter desktop arrive ensuite.
+> État : **phase 1**. L'application PC (Flutter) trouve le téléphone, affiche la vidéo et, sous
+> Windows 11, l'expose comme webcam « Phone to Webcam » à Zoom, Teams, Discord, OBS, Caméra Windows...
+> Le récepteur en ligne de commande `ptw-recepteur` fait la même chose sans interface.
 
 ## Contenu
 
 | Dossier           | Rôle                                                                 |
 |-------------------|----------------------------------------------------------------------|
 | `core/`           | Cœur Rust partagé : protocole, connexion TCP, découverte mDNS, USB via adb |
-| `recepteur/`      | `ptw-recepteur` : récepteur simple avec fenêtre d'aperçu        |
+| `app/`            | Application PC Flutter (Windows, macOS, Linux), reliée au moteur par `flutter_rust_bridge` |
+| `moteur/`         | Moteur de réception : connexion, reconnexion, décodage, aperçu, webcam virtuelle |
+| `recepteur/`      | `ptw-recepteur` : récepteur en ligne de commande avec fenêtre d'aperçu |
 | `camera-virtuelle/` | `ptw_camera.dll` : webcam virtuelle Windows 11 (source Media Foundation) |
 | `image-partagee/` | Mémoire partagée entre le récepteur et la webcam virtuelle           |
 | `faux-telephone/` | Simule le téléphone avec une mire animée, pour tester sans téléphone |
@@ -31,7 +33,34 @@ cargo test
 
 Les exécutables sont dans `target/release/`.
 
-## Utiliser
+## Application PC (Flutter)
+
+Prérequis en plus de Rust : [Flutter](https://docs.flutter.dev/get-started/install) stable
+récent (Dart 3.14 ou plus). Sous Windows, Visual Studio 2022 avec « Développement Desktop en C++ ».
+
+```sh
+cd app
+flutter run -d windows        # ou : flutter build windows --release
+```
+
+Le crate Rust de l'application (`app/rust`) est compilé automatiquement par Flutter. L'exécutable
+publié est `app/build/windows/x64/runner/Release/phone-to-webcam.exe`, avec ses DLL à côté.
+
+À l'ouverture, l'application démarre la webcam virtuelle (si `ptw_camera.dll` est installée, voir
+plus bas) et cherche les téléphones en Wi-Fi et en USB. Clique sur un téléphone de la liste, ou tape
+l'adresse IP affichée sur le téléphone puis « Se connecter ».
+
+Tests : `flutter test` (interface, avec un faux moteur) et `flutter test integration_test -d windows`
+(démarrage avec le vrai moteur).
+
+Après une modification de `app/rust/src/api/`, régénérer le pont Dart :
+
+```sh
+cargo install flutter_rust_bridge_codegen --version 2.13.0
+cd app && flutter_rust_bridge_codegen generate
+```
+
+## Récepteur en ligne de commande
 
 Sur le téléphone, ouvre Phone to Webcam et appuie sur **Démarrer**. Puis sur le PC :
 
@@ -95,6 +124,7 @@ cargo run --release -p ptw-recepteur -- --ip 127.0.0.1
 
 ## Suite prévue
 
-1. Interface Flutter desktop reliée au cœur par `flutter_rust_bridge` (liste des téléphones, aperçu, réglages).
-2. Décodage matériel (Media Foundation) à la place d'OpenH264, adb embarqué pour l'USB.
+1. Phase 2 : USB Android sans installer adb, choix Wi-Fi/USB, réglage du débit, rotation et miroir
+   côté PC.
+2. Décodage matériel (Media Foundation) à la place d'OpenH264.
 3. Webcam virtuelle sous Windows 10 (filtre DirectShow), macOS et Linux.
