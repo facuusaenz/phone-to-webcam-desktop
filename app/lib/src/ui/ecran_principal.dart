@@ -17,6 +17,8 @@ class EcranPrincipal extends StatefulWidget {
 
 enum _Etat { deconnecte, connexion, connecte }
 
+enum _Mode { wifi, usb }
+
 class _EcranPrincipalState extends State<EcranPrincipal> {
   ServicePc get _service => widget.service;
 
@@ -25,9 +27,12 @@ class _EcranPrincipalState extends State<EcranPrincipal> {
 
   List<TelephoneWifi> _wifi = const [];
   bool _rechercheWifi = false;
-  List<String> _usb = const [];
+  _Mode _mode = _Mode.wifi;
+  bool _modeChoisi = false;
+  List<TelephoneUsb> _usb = const [];
   bool _rechercheUsb = false;
   String? _erreurUsb;
+  Timer? _minuteurUsb;
 
   final _ip = TextEditingController();
   late final _port = TextEditingController(text: '${_service.portParDefaut}');
@@ -52,12 +57,17 @@ class _EcranPrincipalState extends State<EcranPrincipal> {
     });
     _chercherWifi();
     _chercherUsb();
+    // Les téléphones branchés apparaissent seuls : adb est interrogé toutes les 2 s.
+    _minuteurUsb = Timer.periodic(const Duration(seconds: 2), (_) {
+      if (_etat == _Etat.deconnecte && !_rechercheUsb) _chercherUsb(silencieux: true);
+    });
     _minuteurApercu = Timer.periodic(const Duration(milliseconds: 33), (_) => _lireApercu());
   }
 
   @override
   void dispose() {
     _minuteurApercu?.cancel();
+    _minuteurUsb?.cancel();
     _abonnement?.cancel();
     _service.deconnecter();
     _image?.dispose();
@@ -78,18 +88,26 @@ class _EcranPrincipalState extends State<EcranPrincipal> {
     }
   }
 
-  Future<void> _chercherUsb() async {
-    setState(() {
-      _rechercheUsb = true;
-      _erreurUsb = null;
-    });
+  Future<void> _chercherUsb({bool silencieux = false}) async {
+    _rechercheUsb = true;
+    if (!silencieux) setState(() {});
     try {
       final u = await _service.telephonesUsb();
-      if (mounted) setState(() => _usb = u);
+      if (!mounted) return;
+      setState(() {
+        _usb = u;
+        _erreurUsb = null;
+        // Un téléphone branché avant que l'utilisateur ait choisi : on passe en USB.
+        if (!_modeChoisi && u.isNotEmpty) _mode = _Mode.usb;
+      });
     } catch (e) {
-      if (mounted) setState(() => _erreurUsb = 'adb introuvable : installe les outils Android (platform-tools).');
+      if (mounted) {
+        setState(() => _erreurUsb = 'adb introuvable. Il est livré avec l\'application : '
+            'réinstalle-la, ou installe les outils Android (platform-tools).');
+      }
     } finally {
-      if (mounted) setState(() => _rechercheUsb = false);
+      _rechercheUsb = false;
+      if (mounted && !silencieux) setState(() {});
     }
   }
 
@@ -202,8 +220,63 @@ class _EcranPrincipalState extends State<EcranPrincipal> {
   List<Widget> _choixTelephone(BuildContext context) {
     final theme = Theme.of(context);
     return [
+      SegmentedButton<_Mode>(
+        key: const Key('choix-mode'),
+        segments: const [
+          ButtonSegment(value: _Mode.wifi, icon: Icon(Icons.wifi), label: Text('Wi-Fi')),
+          ButtonSegment(value: _Mode.usb, icon: Icon(Icons.usb), label: Text('USB')),
+        ],
+        selected: {_mode},
+        onSelectionChanged: (m) => setState(() {
+          _mode = m.first;
+          _modeChoisi = true;
+        }),
+      ),
+      const SizedBox(height: 8),
+      if (_mode == _Mode.wifi) ..._choixWifi(theme) else ..._choixUsb(theme),
+    ];
+  }
+
+  List<Widget> _choixUsb(ThemeData theme) {
+    return [
       _Titre(
-        'Wi-Fi',
+        'Téléphones branchés',
+        action: _rechercheUsb
+            ? const _Sablier()
+            : IconButton(tooltip: 'Actualiser', icon: const Icon(Icons.refresh), onPressed: _chercherUsb),
+      ),
+      if (_erreurUsb != null) Text(_erreurUsb!, style: TextStyle(color: theme.colorScheme.error)),
+      if (_erreurUsb == null && _usb.isEmpty)
+        Text(
+          'Aucun téléphone branché.\n'
+          '1. Active les options pour les développeurs puis le débogage USB sur le téléphone.\n'
+          '2. Branche le câble et accepte « Autoriser le débogage USB ».\n'
+          '3. Appuie sur Démarrer dans l\'application du téléphone.',
+          style: theme.textTheme.bodySmall,
+        ),
+      for (final t in _usb)
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: Icon(Icons.usb, color: t.etat == EtatUsbUi.pret ? theme.colorScheme.primary : null),
+          title: Text(t.nom),
+          subtitle: Text(switch (t.etat) {
+            EtatUsbUi.pret => t.serie,
+            EtatUsbUi.nonAutorise => 'Accepte « Autoriser le débogage USB » sur le téléphone',
+            EtatUsbUi.indisponible => 'Injoignable : débranche et rebranche le câble',
+          }),
+          enabled: t.etat == EtatUsbUi.pret,
+          onTap: () => _connecter(
+            DestinationUi(usb: true, hote: '127.0.0.1', serie: t.serie, port: _service.portParDefaut),
+            '${t.nom} (USB)',
+          ),
+        ),
+    ];
+  }
+
+  List<Widget> _choixWifi(ThemeData theme) {
+    return [
+      _Titre(
+        'Sur le réseau',
         action: _rechercheWifi
             ? const _Sablier()
             : IconButton(tooltip: 'Rechercher', icon: const Icon(Icons.refresh), onPressed: _chercherWifi),
@@ -221,30 +294,6 @@ class _EcranPrincipalState extends State<EcranPrincipal> {
           title: Text(t.nom),
           subtitle: Text('${t.adresse}:${t.port}'),
           onTap: () => _connecter(DestinationUi(usb: false, hote: t.adresse, port: t.port), t.nom),
-        ),
-      const SizedBox(height: 8),
-      _Titre(
-        'USB',
-        action: _rechercheUsb
-            ? const _Sablier()
-            : IconButton(tooltip: 'Actualiser', icon: const Icon(Icons.refresh), onPressed: _chercherUsb),
-      ),
-      if (_erreurUsb != null) Text(_erreurUsb!, style: theme.textTheme.bodySmall),
-      if (_erreurUsb == null && _usb.isEmpty && !_rechercheUsb)
-        Text(
-          'Aucun téléphone branché. Active le débogage USB et accepte l\'autorisation sur le téléphone.',
-          style: theme.textTheme.bodySmall,
-        ),
-      for (final s in _usb)
-        ListTile(
-          contentPadding: EdgeInsets.zero,
-          leading: const Icon(Icons.usb),
-          title: Text('Téléphone USB'),
-          subtitle: Text(s),
-          onTap: () => _connecter(
-            DestinationUi(usb: true, hote: '127.0.0.1', serie: s, port: _service.portParDefaut),
-            'USB $s',
-          ),
         ),
       const SizedBox(height: 8),
       const _Titre('Adresse IP'),

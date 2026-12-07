@@ -97,7 +97,7 @@ abstract class RustLibApi extends BaseApi {
 
   int crateApiPcPortParDefaut();
 
-  Future<List<String>> crateApiPcTelephonesUsb();
+  Future<List<TelephoneUsb>> crateApiPcTelephonesUsb();
 }
 
 class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
@@ -305,7 +305,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "port_par_defaut", argNames: []);
 
   @override
-  Future<List<String>> crateApiPcTelephonesUsb() {
+  Future<List<TelephoneUsb>> crateApiPcTelephonesUsb() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -318,7 +318,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
         },
         codec: SseCodec(
-          decodeSuccessData: sse_decode_list_String,
+          decodeSuccessData: sse_decode_list_telephone_usb,
           decodeErrorData: sse_decode_AnyhowException,
         ),
         constMeta: kCrateApiPcTelephonesUsbConstMeta,
@@ -390,6 +390,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  EtatUsbUi dco_decode_etat_usb_ui(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return EtatUsbUi.values[raw as int];
+  }
+
+  @protected
   EtatWebcam dco_decode_etat_webcam(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -454,15 +460,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  List<String> dco_decode_list_String(dynamic raw) {
-    // Codec=Dco (DartCObject based), see doc to use other codecs
-    return (raw as List<dynamic>).map(dco_decode_String).toList();
-  }
-
-  @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as Uint8List;
+  }
+
+  @protected
+  List<TelephoneUsb> dco_decode_list_telephone_usb(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_telephone_usb).toList();
   }
 
   @protected
@@ -487,6 +493,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   int? dco_decode_opt_box_autoadd_u_32(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_u_32(raw);
+  }
+
+  @protected
+  TelephoneUsb dco_decode_telephone_usb(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return TelephoneUsb(
+      serie: dco_decode_String(arr[0]),
+      nom: dco_decode_String(arr[1]),
+      etat: dco_decode_etat_usb_ui(arr[2]),
+    );
   }
 
   @protected
@@ -596,6 +615,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  EtatUsbUi sse_decode_etat_usb_ui(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return EtatUsbUi.values[inner];
+  }
+
+  @protected
   EtatWebcam sse_decode_etat_webcam(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_disponible = sse_decode_bool(deserializer);
@@ -665,22 +691,24 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  List<String> sse_decode_list_String(SseDeserializer deserializer) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-
-    var len_ = sse_decode_i_32(deserializer);
-    var ans_ = <String>[];
-    for (var idx_ = 0; idx_ < len_; ++idx_) {
-      ans_.add(sse_decode_String(deserializer));
-    }
-    return ans_;
-  }
-
-  @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var len_ = sse_decode_i_32(deserializer);
     return deserializer.buffer.getUint8List(len_);
+  }
+
+  @protected
+  List<TelephoneUsb> sse_decode_list_telephone_usb(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <TelephoneUsb>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_telephone_usb(deserializer));
+    }
+    return ans_;
   }
 
   @protected
@@ -728,6 +756,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     } else {
       return null;
     }
+  }
+
+  @protected
+  TelephoneUsb sse_decode_telephone_usb(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_serie = sse_decode_String(deserializer);
+    var var_nom = sse_decode_String(deserializer);
+    var var_etat = sse_decode_etat_usb_ui(deserializer);
+    return TelephoneUsb(serie: var_serie, nom: var_nom, etat: var_etat);
   }
 
   @protected
@@ -837,6 +874,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_etat_usb_ui(EtatUsbUi self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
   void sse_encode_etat_webcam(EtatWebcam self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_bool(self.disponible, serializer);
@@ -889,15 +932,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  void sse_encode_list_String(List<String> self, SseSerializer serializer) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    sse_encode_i_32(self.length, serializer);
-    for (final item in self) {
-      sse_encode_String(item, serializer);
-    }
-  }
-
-  @protected
   void sse_encode_list_prim_u_8_strict(
     Uint8List self,
     SseSerializer serializer,
@@ -905,6 +939,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.length, serializer);
     serializer.buffer.putUint8List(self);
+  }
+
+  @protected
+  void sse_encode_list_telephone_usb(
+    List<TelephoneUsb> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_telephone_usb(item, serializer);
+    }
   }
 
   @protected
@@ -950,6 +996,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     if (self != null) {
       sse_encode_box_autoadd_u_32(self, serializer);
     }
+  }
+
+  @protected
+  void sse_encode_telephone_usb(TelephoneUsb self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.serie, serializer);
+    sse_encode_String(self.nom, serializer);
+    sse_encode_etat_usb_ui(self.etat, serializer);
   }
 
   @protected

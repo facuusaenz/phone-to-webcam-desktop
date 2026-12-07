@@ -48,6 +48,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DestinationUi dco_decode_destination_ui(dynamic raw);
 
   @protected
+  EtatUsbUi dco_decode_etat_usb_ui(dynamic raw);
+
+  @protected
   EtatWebcam dco_decode_etat_webcam(dynamic raw);
 
   @protected
@@ -66,10 +69,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ImageUi dco_decode_image_ui(dynamic raw);
 
   @protected
-  List<String> dco_decode_list_String(dynamic raw);
+  Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
-  Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
+  List<TelephoneUsb> dco_decode_list_telephone_usb(dynamic raw);
 
   @protected
   List<TelephoneWifi> dco_decode_list_telephone_wifi(dynamic raw);
@@ -82,6 +85,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
+
+  @protected
+  TelephoneUsb dco_decode_telephone_usb(dynamic raw);
 
   @protected
   TelephoneWifi dco_decode_telephone_wifi(dynamic raw);
@@ -130,6 +136,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DestinationUi sse_decode_destination_ui(SseDeserializer deserializer);
 
   @protected
+  EtatUsbUi sse_decode_etat_usb_ui(SseDeserializer deserializer);
+
+  @protected
   EtatWebcam sse_decode_etat_webcam(SseDeserializer deserializer);
 
   @protected
@@ -148,10 +157,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ImageUi sse_decode_image_ui(SseDeserializer deserializer);
 
   @protected
-  List<String> sse_decode_list_String(SseDeserializer deserializer);
+  Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
-  Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
+  List<TelephoneUsb> sse_decode_list_telephone_usb(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<TelephoneWifi> sse_decode_list_telephone_wifi(
@@ -166,6 +177,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
+
+  @protected
+  TelephoneUsb sse_decode_telephone_usb(SseDeserializer deserializer);
 
   @protected
   TelephoneWifi sse_decode_telephone_wifi(SseDeserializer deserializer);
@@ -219,6 +233,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_destination_ui(DestinationUi self, SseSerializer serializer);
 
   @protected
+  void sse_encode_etat_usb_ui(EtatUsbUi self, SseSerializer serializer);
+
+  @protected
   void sse_encode_etat_webcam(EtatWebcam self, SseSerializer serializer);
 
   @protected
@@ -240,11 +257,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_image_ui(ImageUi self, SseSerializer serializer);
 
   @protected
-  void sse_encode_list_String(List<String> self, SseSerializer serializer);
-
-  @protected
   void sse_encode_list_prim_u_8_strict(
     Uint8List self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_telephone_usb(
+    List<TelephoneUsb> self,
     SseSerializer serializer,
   );
 
@@ -265,6 +285,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_telephone_usb(TelephoneUsb self, SseSerializer serializer);
 
   @protected
   void sse_encode_telephone_wifi(TelephoneWifi self, SseSerializer serializer);

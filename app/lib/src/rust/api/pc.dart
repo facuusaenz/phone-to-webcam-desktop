@@ -16,8 +16,8 @@ int portParDefaut() => RustLib.instance.api.crateApiPcPortParDefaut();
 Future<List<TelephoneWifi>> chercherTelephones({required int dureeMs}) =>
     RustLib.instance.api.crateApiPcChercherTelephones(dureeMs: dureeMs);
 
-/// Numéros de série des téléphones Android branchés en USB et autorisés.
-Future<List<String>> telephonesUsb() =>
+/// Téléphones Android branchés en USB, autorisés ou non. Erreur si adb est introuvable.
+Future<List<TelephoneUsb>> telephonesUsb() =>
     RustLib.instance.api.crateApiPcTelephonesUsb();
 
 /// Crée la webcam virtuelle « Phone to Webcam » si ce n'est pas déjà fait.
@@ -64,6 +64,18 @@ class DestinationUi {
           hote == other.hote &&
           serie == other.serie &&
           port == other.port;
+}
+
+/// État d'un téléphone branché en USB.
+enum EtatUsbUi {
+  /// Prêt : on peut s'y connecter.
+  pret,
+
+  /// Attend que l'utilisateur autorise ce PC sur le téléphone.
+  nonAutorise,
+
+  /// Branché mais injoignable (câble, mode USB, débogage désactivé...).
+  indisponible,
 }
 
 class EtatWebcam {
@@ -180,6 +192,33 @@ class ImageUi {
           largeur == other.largeur &&
           hauteur == other.hauteur &&
           rgba == other.rgba;
+}
+
+/// Téléphone Android branché en USB.
+class TelephoneUsb {
+  final String serie;
+
+  /// Nom à afficher : le modèle si adb le donne, sinon le numéro de série.
+  final String nom;
+  final EtatUsbUi etat;
+
+  const TelephoneUsb({
+    required this.serie,
+    required this.nom,
+    required this.etat,
+  });
+
+  @override
+  int get hashCode => serie.hashCode ^ nom.hashCode ^ etat.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TelephoneUsb &&
+          runtimeType == other.runtimeType &&
+          serie == other.serie &&
+          nom == other.nom &&
+          etat == other.etat;
 }
 
 /// Téléphone annoncé sur le Wi-Fi.

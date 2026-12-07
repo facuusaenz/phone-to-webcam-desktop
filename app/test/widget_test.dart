@@ -7,6 +7,9 @@ import 'package:phone_to_webcam_pc/src/service.dart';
 
 /// Faux service : aucune dépendance au moteur Rust.
 class FauxService implements ServicePc {
+  FauxService({this.usb = const []});
+
+  List<TelephoneUsb> usb;
   final evenements = StreamController<EvenementUi>();
   DestinationUi? derniere;
   bool deconnecte = false;
@@ -23,7 +26,7 @@ class FauxService implements ServicePc {
       const [TelephoneWifi(nom: 'Pixel de test', adresse: '192.168.1.20', port: 47470)];
 
   @override
-  Future<List<String>> telephonesUsb() async => const ['ABC123'];
+  Future<List<TelephoneUsb>> telephonesUsb() async => usb;
 
   @override
   Stream<EvenementUi> connecter(DestinationUi destination) {
@@ -62,7 +65,6 @@ void main() {
     await tester.pump();
 
     expect(find.text('Pixel de test'), findsOneWidget);
-    expect(find.textContaining('ABC123'), findsWidgets);
 
     await tester.enterText(find.byKey(const Key('champ-ip')), '10.0.0.5');
     await tester.tap(find.byKey(const Key('bouton-connecter')));
@@ -89,6 +91,41 @@ void main() {
     }
     expect(service.deconnecte, isTrue);
     expect(find.byKey(const Key('bouton-deconnecter')), findsNothing);
+
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('passe en USB quand un téléphone est branché et s\'y connecte', (tester) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final service = FauxService();
+    await tester.pumpWidget(PhoneToWebcamApp(service: service));
+    await tester.pump();
+    expect(find.text('Pixel de test'), findsOneWidget, reason: 'Wi-Fi par défaut');
+
+    service.usb = const [
+      TelephoneUsb(serie: 'R58M12ABC', nom: 'Galaxy A51', etat: EtatUsbUi.pret),
+      TelephoneUsb(serie: 'XYZ', nom: 'XYZ', etat: EtatUsbUi.nonAutorise),
+    ];
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump();
+
+    expect(find.text('Galaxy A51'), findsOneWidget);
+    expect(find.textContaining('Autoriser le débogage USB'), findsOneWidget);
+    expect(find.text('Pixel de test'), findsNothing);
+
+    // Le téléphone non autorisé n'est pas cliquable.
+    await tester.tap(find.text('XYZ'));
+    await tester.pump();
+    expect(service.derniere, isNull);
+
+    await tester.tap(find.text('Galaxy A51'));
+    await tester.pump();
+    expect(service.derniere?.usb, isTrue);
+    expect(service.derniere?.serie, 'R58M12ABC');
+    expect(find.textContaining('Galaxy A51 (USB)'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox());
   });

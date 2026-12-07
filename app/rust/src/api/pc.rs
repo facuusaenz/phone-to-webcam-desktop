@@ -42,9 +42,38 @@ pub fn chercher_telephones(duree_ms: u32) -> anyhow::Result<Vec<TelephoneWifi>> 
         .collect())
 }
 
-/// Numéros de série des téléphones Android branchés en USB et autorisés.
-pub fn telephones_usb() -> anyhow::Result<Vec<String>> {
-    usb::lister_appareils()
+/// État d'un téléphone branché en USB.
+pub enum EtatUsbUi {
+    /// Prêt : on peut s'y connecter.
+    Pret,
+    /// Attend que l'utilisateur autorise ce PC sur le téléphone.
+    NonAutorise,
+    /// Branché mais injoignable (câble, mode USB, débogage désactivé...).
+    Indisponible,
+}
+
+/// Téléphone Android branché en USB.
+pub struct TelephoneUsb {
+    pub serie: String,
+    /// Nom à afficher : le modèle si adb le donne, sinon le numéro de série.
+    pub nom: String,
+    pub etat: EtatUsbUi,
+}
+
+/// Téléphones Android branchés en USB, autorisés ou non. Erreur si adb est introuvable.
+pub fn telephones_usb() -> anyhow::Result<Vec<TelephoneUsb>> {
+    Ok(usb::lister_appareils_detail()?
+        .into_iter()
+        .map(|a| TelephoneUsb {
+            nom: a.modele.unwrap_or_else(|| a.serie.clone()),
+            serie: a.serie,
+            etat: match a.etat {
+                usb::EtatUsb::Pret => EtatUsbUi::Pret,
+                usb::EtatUsb::NonAutorise => EtatUsbUi::NonAutorise,
+                _ => EtatUsbUi::Indisponible,
+            },
+        })
+        .collect())
 }
 
 pub struct EtatWebcam {

@@ -366,6 +366,19 @@ impl SseDecode for crate::api::pc::DestinationUi {
     }
 }
 
+impl SseDecode for crate::api::pc::EtatUsbUi {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::pc::EtatUsbUi::Pret,
+            1 => crate::api::pc::EtatUsbUi::NonAutorise,
+            2 => crate::api::pc::EtatUsbUi::Indisponible,
+            _ => unreachable!("Invalid variant for EtatUsbUi: {}", inner),
+        };
+    }
+}
+
 impl SseDecode for crate::api::pc::EtatWebcam {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -454,18 +467,6 @@ impl SseDecode for crate::api::pc::ImageUi {
     }
 }
 
-impl SseDecode for Vec<String> {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
-        let mut len_ = <i32>::sse_decode(deserializer);
-        let mut ans_ = Vec::with_capacity(len_ as usize);
-        for idx_ in 0..len_ {
-            ans_.push(<String>::sse_decode(deserializer));
-        }
-        return ans_;
-    }
-}
-
 impl SseDecode for Vec<u8> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -473,6 +474,18 @@ impl SseDecode for Vec<u8> {
         let mut ans_ = Vec::with_capacity(len_ as usize);
         for idx_ in 0..len_ {
             ans_.push(<u8>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::pc::TelephoneUsb> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::pc::TelephoneUsb>::sse_decode(deserializer));
         }
         return ans_;
     }
@@ -520,6 +533,20 @@ impl SseDecode for Option<u32> {
         } else {
             return None;
         }
+    }
+}
+
+impl SseDecode for crate::api::pc::TelephoneUsb {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_serie = <String>::sse_decode(deserializer);
+        let mut var_nom = <String>::sse_decode(deserializer);
+        let mut var_etat = <crate::api::pc::EtatUsbUi>::sse_decode(deserializer);
+        return crate::api::pc::TelephoneUsb {
+            serie: var_serie,
+            nom: var_nom,
+            etat: var_etat,
+        };
     }
 }
 
@@ -626,6 +653,23 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::pc::DestinationUi>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::pc::EtatUsbUi {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::Pret => 0.into_dart(),
+            Self::NonAutorise => 1.into_dart(),
+            Self::Indisponible => 2.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::pc::EtatUsbUi {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::pc::EtatUsbUi> for crate::api::pc::EtatUsbUi {
+    fn into_into_dart(self) -> crate::api::pc::EtatUsbUi {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::pc::EtatWebcam {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -713,6 +757,25 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::pc::ImageUi> for crate::api::
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::pc::TelephoneUsb {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.serie.into_into_dart().into_dart(),
+            self.nom.into_into_dart().into_dart(),
+            self.etat.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::pc::TelephoneUsb {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::pc::TelephoneUsb>
+    for crate::api::pc::TelephoneUsb
+{
+    fn into_into_dart(self) -> crate::api::pc::TelephoneUsb {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::pc::TelephoneWifi {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -769,6 +832,23 @@ impl SseEncode for crate::api::pc::DestinationUi {
         <String>::sse_encode(self.hote, serializer);
         <Option<String>>::sse_encode(self.serie, serializer);
         <u16>::sse_encode(self.port, serializer);
+    }
+}
+
+impl SseEncode for crate::api::pc::EtatUsbUi {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::pc::EtatUsbUi::Pret => 0,
+                crate::api::pc::EtatUsbUi::NonAutorise => 1,
+                crate::api::pc::EtatUsbUi::Indisponible => 2,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
     }
 }
 
@@ -842,22 +922,22 @@ impl SseEncode for crate::api::pc::ImageUi {
     }
 }
 
-impl SseEncode for Vec<String> {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
-        <i32>::sse_encode(self.len() as _, serializer);
-        for item in self {
-            <String>::sse_encode(item, serializer);
-        }
-    }
-}
-
 impl SseEncode for Vec<u8> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <u8>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::pc::TelephoneUsb> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::pc::TelephoneUsb>::sse_encode(item, serializer);
         }
     }
 }
@@ -899,6 +979,15 @@ impl SseEncode for Option<u32> {
         if let Some(value) = self {
             <u32>::sse_encode(value, serializer);
         }
+    }
+}
+
+impl SseEncode for crate::api::pc::TelephoneUsb {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.serie, serializer);
+        <String>::sse_encode(self.nom, serializer);
+        <crate::api::pc::EtatUsbUi>::sse_encode(self.etat, serializer);
     }
 }
 

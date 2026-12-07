@@ -3,7 +3,7 @@ import 'dart:typed_data';
 import 'rust/api/pc.dart' as pc;
 
 export 'rust/api/pc.dart'
-    show DestinationUi, EtatWebcam, EvenementUi, GenreEvenement, TelephoneWifi;
+    show DestinationUi, EtatUsbUi, EtatWebcam, EvenementUi, GenreEvenement, TelephoneUsb, TelephoneWifi;
 
 /// Image d'aperçu RGBA.
 class ImageApercu {
@@ -20,7 +20,7 @@ abstract class ServicePc {
   int get portParDefaut;
   Future<pc.EtatWebcam> demarrerWebcam();
   Future<List<pc.TelephoneWifi>> chercherTelephones(Duration duree);
-  Future<List<String>> telephonesUsb();
+  Future<List<pc.TelephoneUsb>> telephonesUsb();
   Stream<pc.EvenementUi> connecter(pc.DestinationUi destination);
   Future<void> deconnecter();
   ImageApercu? apercu(BigInt numeroConnu);
@@ -38,7 +38,7 @@ class ServiceRust implements ServicePc {
       pc.chercherTelephones(dureeMs: duree.inMilliseconds);
 
   @override
-  Future<List<String>> telephonesUsb() => pc.telephonesUsb();
+  Future<List<pc.TelephoneUsb>> telephonesUsb() => pc.telephonesUsb();
 
   @override
   Stream<pc.EvenementUi> connecter(pc.DestinationUi destination) =>
