@@ -1,7 +1,10 @@
 //! ptw-recepteur : récepteur PC simple pour le premier jalon.
 //!
-//! Se connecte à l'application mobile (Wi-Fi ou USB), décode le flux H.264
-//! et l'affiche dans une fenêtre. La caméra virtuelle viendra ensuite.
+//! Se connecte à l'application mobile (Wi-Fi ou USB), décode le flux H.264,
+//! l'affiche dans une fenêtre et, sous Windows 11, l'envoie à la webcam virtuelle
+//! « Phone to Webcam » utilisable dans Zoom, Teams, Discord, OBS...
+
+mod webcam;
 
 use std::collections::VecDeque;
 use std::fs::File;
@@ -50,9 +53,13 @@ struct Options {
     #[arg(long)]
     enregistrer: Option<PathBuf>,
 
-    /// N'ouvre pas de fenêtre (utile pour tester le débit seul).
+    /// N'ouvre pas de fenêtre d'aperçu (la webcam virtuelle reste active).
     #[arg(long)]
     sans_fenetre: bool,
+
+    /// Ne crée pas la webcam virtuelle (aperçu seulement).
+    #[arg(long)]
+    sans_webcam: bool,
 }
 
 fn main() {
@@ -107,6 +114,20 @@ fn executer(opts: Options) -> Result<()> {
 
     let mut fenetre: Option<Window> = None;
     let mut affichage = Affichage::default();
+    let mut webcam = if opts.sans_webcam {
+        None
+    } else {
+        match webcam::Webcam::demarrer() {
+            Ok(w) => {
+                println!("Webcam virtuelle « Phone to Webcam » prête : choisis-la dans Zoom, Teams, Discord...");
+                Some(w)
+            }
+            Err(e) => {
+                eprintln!("Webcam virtuelle indisponible : {e:#}. Aperçu seulement.");
+                None
+            }
+        }
+    };
 
     loop {
         println!("Connexion à {hote}:{port}...");
@@ -146,7 +167,7 @@ fn executer(opts: Options) -> Result<()> {
             fenetre = Some(w);
         }
 
-        let raison = recevoir(&connexion, &mut fenetre, &mut fichier, &mut affichage)?;
+        let raison = recevoir(&connexion, &mut fenetre, &mut webcam, &mut fichier, &mut affichage)?;
         match raison {
             FinReception::FenetreFermee => return Ok(()),
             FinReception::Coupure(r) => {
@@ -197,6 +218,7 @@ fn fenetre_fermee(f: &Option<Window>) -> bool {
 fn recevoir(
     connexion: &Connexion,
     fenetre: &mut Option<Window>,
+    webcam: &mut Option<webcam::Webcam>,
     fichier: &mut Option<File>,
     aff: &mut Affichage,
 ) -> Result<FinReception> {
@@ -279,6 +301,9 @@ fn recevoir(
                         aff.hauteur = h;
                         if fenetre.is_some() {
                             yuv.write_rgb8(&mut aff.rgb);
+                        }
+                        if let Some(w) = webcam.as_mut() {
+                            w.envoyer(&yuv);
                         }
                         nouvelle_image = true;
                     }

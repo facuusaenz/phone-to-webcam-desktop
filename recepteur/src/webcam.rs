@@ -1,0 +1,139 @@
+//! Webcam virtuelle Windows : le récepteur la crée et y envoie les images décodées.
+//!
+//! La webcam elle-même est la DLL `ptw_camera.dll` (crate `camera-virtuelle`), qui doit être
+//! installée une fois en administrateur (voir le README). Ici, on demande à Windows de créer
+//! la webcam « Phone to Webcam » pour la durée du récepteur, puis on écrit chaque image dans
+//! la mémoire partagée que la DLL lit.
+
+#[cfg(not(windows))]
+use openh264::formats::YUVSource;
+
+#[cfg(windows)]
+pub use windows_impl::Webcam;
+
+#[cfg(not(windows))]
+pub struct Webcam;
+
+#[cfg(not(windows))]
+impl Webcam {
+    pub fn demarrer() -> anyhow::Result<Self> {
+        anyhow::bail!("la webcam virtuelle n'existe pour l'instant que sous Windows 11")
+    }
+
+    pub fn envoyer(&mut self, _image: &impl YUVSource) {}
+}
+
+#[cfg(windows)]
+mod windows_impl {
+    use std::time::{Duration, Instant};
+
+    use anyhow::{Context, Result};
+    use openh264::formats::YUVSource;
+    use ptw_image_partagee::{CLSID_CAMERA, ImageI420, MemoirePartagee, maintenant_ms};
+    use std::ffi::c_void;
+
+    use windows::Win32::Media::MediaFoundation::{
+        IMFVirtualCamera, MF_VERSION, MFSTARTUP_FULL, MFShutdown, MFStartup, MFVirtualCameraAccess,
+        MFVirtualCameraAccess_CurrentUser, MFVirtualCameraLifetime, MFVirtualCameraLifetime_Session,
+        MFVirtualCameraType, MFVirtualCameraType_SoftwareCameraSource,
+    };
+    use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
+    use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    use windows::core::{GUID, HRESULT, HSTRING, Interface, PCWSTR, s, w};
+
+    type FnCreerCamera = unsafe extern "system" fn(
+        MFVirtualCameraType,
+        MFVirtualCameraLifetime,
+        MFVirtualCameraAccess,
+        PCWSTR,
+        PCWSTR,
+        *const GUID,
+        u32,
+        *mut *mut c_void,
+    ) -> HRESULT;
+
+    /// MFCreateVirtualCamera n'existe que sous Windows 11 : on la charge dynamiquement pour
+    /// que le récepteur démarre quand même sous Windows 10 (sans webcam virtuelle).
+    unsafe fn creer_camera(nom: &HSTRING, clsid: &HSTRING) -> Result<IMFVirtualCamera> {
+        unsafe {
+            let module = LoadLibraryW(w!("mfsensorgroup.dll")).context("mfsensorgroup.dll introuvable")?;
+            let f = GetProcAddress(module, s!("MFCreateVirtualCamera"))
+                .context("MFCreateVirtualCamera absente : la webcam virtuelle demande Windows 11")?;
+            let creer: FnCreerCamera = std::mem::transmute(f);
+            let mut brut = std::ptr::null_mut();
+            creer(
+                MFVirtualCameraType_SoftwareCameraSource,
+                MFVirtualCameraLifetime_Session,
+                MFVirtualCameraAccess_CurrentUser,
+                PCWSTR(nom.as_ptr()),
+                PCWSTR(clsid.as_ptr()),
+                std::ptr::null(),
+                0,
+                &mut brut,
+            )
+            .ok()?;
+            Ok(IMFVirtualCamera::from_raw(brut))
+        }
+    }
+
+    pub struct Webcam {
+        camera: IMFVirtualCamera,
+        memoire: Option<MemoirePartagee>,
+        dernier_essai: Option<Instant>,
+        avertie: bool,
+    }
+
+    impl Webcam {
+        /// Crée la webcam « Phone to Webcam ». Elle disparaît quand le récepteur se ferme.
+        pub fn demarrer() -> Result<Self> {
+            unsafe {
+                let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+                MFStartup(MF_VERSION, MFSTARTUP_FULL).context("démarrage de Media Foundation")?;
+                let clsid = format!("{{{:?}}}", GUID::from_u128(CLSID_CAMERA));
+                let camera = creer_camera(&HSTRING::from("Phone to Webcam"), &HSTRING::from(clsid)).context(
+                    "création de la webcam virtuelle impossible (Windows 11 requis, et ptw_camera.dll \
+                     doit être installée avec installer-webcam.ps1)",
+                )?;
+                camera.Start(None).context("démarrage de la webcam virtuelle")?;
+                Ok(Self { camera, memoire: None, dernier_essai: None, avertie: false })
+            }
+        }
+
+        /// Écrit l'image dans la mémoire partagée. La zone n'existe que lorsqu'une application
+        /// utilise la webcam : tant qu'elle manque, on réessaie une fois par seconde.
+        pub fn envoyer(&mut self, image: &impl YUVSource) {
+            if self.memoire.is_none() {
+                let maintenant = Instant::now();
+                if self.dernier_essai.is_some_and(|t| maintenant - t < Duration::from_secs(1)) {
+                    return;
+                }
+                self.dernier_essai = Some(maintenant);
+                match MemoirePartagee::ouvrir() {
+                    Ok(m) => {
+                        println!("Webcam virtuelle utilisée par une application : envoi des images");
+                        self.memoire = Some(m);
+                    }
+                    Err(_) => return,
+                }
+            }
+            let (largeur, hauteur) = image.dimensions();
+            let (pas_y, pas_u, pas_v) = image.strides();
+            let i420 = ImageI420 { largeur, hauteur, y: image.y(), u: image.u(), v: image.v(), pas_y, pas_u, pas_v };
+            let ok = self.memoire.as_ref().unwrap().zone().ecrire_i420(&i420, maintenant_ms());
+            if !ok && !self.avertie {
+                self.avertie = true;
+                eprintln!("Image {largeur}x{hauteur} trop grande pour la webcam virtuelle (1920x1080 au plus)");
+            }
+        }
+    }
+
+    impl Drop for Webcam {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = self.camera.Stop();
+                let _ = self.camera.Remove();
+                let _ = MFShutdown();
+            }
+        }
+    }
+}
