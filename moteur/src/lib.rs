@@ -156,6 +156,7 @@ impl Moteur {
         let contexte = Contexte {
             commandes: commandes.clone(),
             image_tournee: Default::default(),
+            image_reduite: Default::default(),
             apercu_tourne: Vec::new(),
             destination,
             reglages,
@@ -214,6 +215,7 @@ struct Contexte {
     commandes: Arc<Commandes>,
     /// Tampons réutilisés pour la rotation et le miroir.
     image_tournee: orientation::ImageI420,
+    image_reduite: orientation::ImageI420,
     apercu_tourne: Vec<u8>,
     destination: Destination,
     reglages: Reglages,
@@ -225,6 +227,9 @@ struct Contexte {
     webcam_utilisee: bool,
     numero_apercu: u64,
 }
+
+/// Taille maximale acceptée par la webcam virtuelle (mémoire partagée).
+use ptw_image_partagee::{HAUTEUR_MAX as HAUTEUR_WEBCAM_MAX, LARGEUR_MAX as LARGEUR_WEBCAM_MAX};
 
 /// Retard toléré entre l'image en cours et la plus récente reçue avant de sauter des images.
 const RETARD_MAX: Duration = Duration::from_millis(200);
@@ -433,9 +438,17 @@ impl Contexte {
 
     fn envoyer_webcam(&mut self, yuv: &impl YUVSource) {
         let Some(w) = &self.webcam else { return };
+        let (l, h) = yuv.dimensions();
         let utilisee = {
             let mut w = w.lock().unwrap();
-            w.envoyer(yuv);
+            if l > LARGEUR_WEBCAM_MAX || h > HAUTEUR_WEBCAM_MAX {
+                // Image trop grande pour la mémoire partagée (par exemple 720x1280 une fois
+                // tournée de 90°) : on la réduit, la webcam ajoute ensuite des bandes noires.
+                self.image_reduite.reduire(yuv, LARGEUR_WEBCAM_MAX, HAUTEUR_WEBCAM_MAX);
+                w.envoyer(&self.image_reduite);
+            } else {
+                w.envoyer(yuv);
+            }
             w.est_utilisee()
         };
         if utilisee != self.webcam_utilisee {

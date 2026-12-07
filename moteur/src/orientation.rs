@@ -95,6 +95,40 @@ impl ImageI420 {
     }
 }
 
+/// Réduit un plan au plus proche voisin (`octets` = 1 pour les plans YUV).
+fn reduire_plan(src: &[u8], ls: usize, hs: usize, pas: usize, ld: usize, hd: usize, dest: &mut Vec<u8>) {
+    dest.clear();
+    dest.resize(ld * hd, 0);
+    if ld == 0 || hd == 0 {
+        return;
+    }
+    let colonnes: Vec<usize> = (0..ld).map(|x| x * ls / ld).collect();
+    for y in 0..hd {
+        let ligne = &src[(y * hs / hd) * pas..];
+        for (d, &xs) in dest[y * ld..(y + 1) * ld].iter_mut().zip(&colonnes) {
+            *d = ligne[xs];
+        }
+    }
+}
+
+impl ImageI420 {
+    /// Remplace le contenu par `src` réduite pour tenir dans `lmax` x `hmax` en gardant
+    /// ses proportions (tailles paires). Ne fait rien d'utile si elle tient déjà.
+    pub fn reduire(&mut self, src: &impl YUVSource, lmax: usize, hmax: usize) {
+        let (l, h) = src.dimensions();
+        let echelle = f64::min(lmax as f64 / l as f64, hmax as f64 / h as f64).min(1.0);
+        let ld = ((l as f64 * echelle) as usize) & !1;
+        let hd = ((h as f64 * echelle) as usize) & !1;
+        let (py, pu, pv) = src.strides();
+        let (lc, hc) = (l.div_ceil(2), h.div_ceil(2));
+        reduire_plan(src.y(), l, h, py, ld, hd, &mut self.y);
+        reduire_plan(src.u(), lc, hc, pu, ld / 2, hd / 2, &mut self.u);
+        reduire_plan(src.v(), lc, hc, pv, ld / 2, hd / 2, &mut self.v);
+        self.largeur = ld;
+        self.hauteur = hd;
+    }
+}
+
 impl YUVSource for ImageI420 {
     fn dimensions(&self) -> (usize, usize) {
         (self.largeur, self.hauteur)
@@ -164,6 +198,24 @@ mod tests {
         let taille = transformer_plan(&src, 2, 1, 12, 4, Orientation::nouvelle(0, true), &mut d);
         assert_eq!(taille, (2, 1));
         assert_eq!(d, vec![2, 2, 2, 2, 1, 1, 1, 1]);
+    }
+
+    #[test]
+    fn reduction_pour_la_webcam() {
+        // Image portrait 720x1280 (téléphone tourné de 90°) réduite pour tenir en 1920x1080.
+        let src = ImageI420 {
+            largeur: 720,
+            hauteur: 1280,
+            y: vec![10; 720 * 1280],
+            u: vec![20; 360 * 640],
+            v: vec![30; 360 * 640],
+        };
+        let mut d = ImageI420::default();
+        d.reduire(&src, 1920, 1080);
+        assert_eq!(d.dimensions(), (606, 1080));
+        assert_eq!(d.y.len(), 606 * 1080);
+        assert_eq!(d.u.len(), 303 * 540);
+        assert!(d.u.iter().all(|&o| o == 20));
     }
 
     #[test]
