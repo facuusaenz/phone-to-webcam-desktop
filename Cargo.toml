@@ -4,3 +4,12 @@ members = ["core", "faux-telephone", "recepteur"]
 
 [profile.release]
 opt-level = 3
+
+# Même en `cargo run` sans --release, les dépendances (décodeur H.264 openh264
+# compilé en C, conversion YUV vers RVB) sont optimisées : sinon le décodage
+# est beaucoup trop lent pour suivre le flux en temps réel.
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.dev]
+opt-level = 1
