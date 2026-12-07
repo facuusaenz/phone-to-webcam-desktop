@@ -3,8 +3,9 @@
 Application PC de Phone to Webcam : elle reçoit la vidéo de la caméra du téléphone (application
 [phone-to-webcam-mobile](https://github.com/facuusaenz/phone-to-webcam-mobile)) en Wi-Fi ou en USB.
 
-> État : **premier jalon de la phase 1**. Le récepteur affiche la vidéo dans une fenêtre.
-> La webcam virtuelle Windows (Media Foundation) et l'interface Flutter desktop arrivent ensuite.
+> État : **phase 1**. Le récepteur affiche la vidéo dans une fenêtre et, sous Windows 11, l'expose
+> comme webcam « Phone to Webcam » à Zoom, Teams, Discord, OBS, Caméra Windows...
+> L'interface Flutter desktop arrive ensuite.
 
 ## Contenu
 
@@ -12,8 +13,11 @@ Application PC de Phone to Webcam : elle reçoit la vidéo de la caméra du tél
 |-------------------|----------------------------------------------------------------------|
 | `core/`           | Cœur Rust partagé : protocole, connexion TCP, découverte mDNS, USB via adb |
 | `recepteur/`      | `ptw-recepteur` : récepteur simple avec fenêtre d'aperçu        |
+| `camera-virtuelle/` | `ptw_camera.dll` : webcam virtuelle Windows 11 (source Media Foundation) |
+| `image-partagee/` | Mémoire partagée entre le récepteur et la webcam virtuelle           |
 | `faux-telephone/` | Simule le téléphone avec une mire animée, pour tester sans téléphone |
-| `docs/`           | [Protocole](docs/protocole.md)                                       |
+| `scripts/`        | Installation et désinstallation de la webcam virtuelle               |
+| `docs/`           | [Protocole](docs/protocole.md), [webcam virtuelle](docs/webcam-virtuelle.md) |
 
 ## Compiler
 
@@ -51,6 +55,28 @@ Le titre de la fenêtre affiche la résolution, les images par seconde, le débi
 `adb` est cherché dans la variable `ADB`, puis dans `ANDROID_HOME` / `ANDROID_SDK_ROOT`,
 puis dans `%LOCALAPPDATA%\Android\Sdk\platform-tools`, puis à côté de l'exécutable, puis dans le `PATH`.
 
+## Webcam virtuelle (Windows 11)
+
+Installation, une seule fois, dans un PowerShell **ouvert en administrateur**, à la racine du dépôt :
+
+```powershell
+cargo build --release
+powershell -ExecutionPolicy Bypass -File scripts\installer-webcam.ps1
+```
+
+Le script copie `ptw_camera.dll` dans `C:\Program Files\Phone to Webcam` et l'enregistre.
+Relance-le après chaque modification de la webcam virtuelle.
+
+Ensuite, lance simplement `ptw-recepteur` (sans droits administrateur) : il crée la webcam
+« Phone to Webcam », qui existe tant qu'il tourne. Choisis-la dans Zoom, Teams, Discord,
+OBS ou l'application Caméra. Sans image du téléphone, elle affiche une silhouette de téléphone.
+
+- `--sans-fenetre` : pas d'aperçu, seulement la webcam.
+- `--sans-webcam` : aperçu seulement.
+- Désinstaller : `scripts\desinstaller-webcam.ps1` en administrateur.
+
+En cas de souci, voir [docs/webcam-virtuelle.md](docs/webcam-virtuelle.md#dépannage).
+
 ### Si l'image est lente ou saccadée
 
 - Lance toujours le récepteur compilé en `--release` (`cargo run --release -p ptw-recepteur -- ...`).
@@ -69,6 +95,6 @@ cargo run --release -p ptw-recepteur -- --ip 127.0.0.1
 
 ## Suite prévue
 
-1. Webcam virtuelle Windows 11 (`MFCreateVirtualCamera`, source Media Foundation en C++) alimentée par le cœur.
-2. Interface Flutter desktop reliée au cœur par `flutter_rust_bridge`.
-3. Décodage matériel (Media Foundation) à la place d'OpenH264, adb embarqué pour l'USB.
+1. Interface Flutter desktop reliée au cœur par `flutter_rust_bridge` (liste des téléphones, aperçu, réglages).
+2. Décodage matériel (Media Foundation) à la place d'OpenH264, adb embarqué pour l'USB.
+3. Webcam virtuelle sous Windows 10 (filtre DirectShow), macOS et Linux.
