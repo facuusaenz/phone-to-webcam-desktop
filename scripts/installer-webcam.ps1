@@ -34,11 +34,14 @@ $destination = Join-Path $env:ProgramFiles "Phone to Webcam"
 New-Item -ItemType Directory -Force -Path $destination | Out-Null
 $cible = Join-Path $destination "ptw_camera.dll"
 
-# Si une ancienne version est enregistrée, on la désenregistre avant de la remplacer.
-if (Test-Path $cible) {
-    & regsvr32.exe /s /u $cible | Out-Null
+# On remplace la DLL sans la désenregistrer : le CLSID ne change pas, et si la copie échoue
+# (DLL encore utilisée), l'ancienne version reste installée et utilisable.
+try {
+    Copy-Item -Force $Dll $cible
+} catch {
+    Write-Error ("Impossible de remplacer $cible : elle est encore utilisée. Ferme l'application " +
+        "Phone to Webcam (et ptw-recepteur) ainsi que les applications qui utilisent la webcam, puis relance ce script.")
 }
-Copy-Item -Force $Dll $cible
 
 $p = Start-Process -FilePath regsvr32.exe -ArgumentList "/s", "`"$cible`"" -Wait -PassThru
 if ($p.ExitCode -ne 0) {
