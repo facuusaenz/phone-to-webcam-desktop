@@ -46,10 +46,14 @@ class _EcranPrincipalState extends State<EcranPrincipal> {
 
   /// Débit choisi sur le PC en kbit/s, 0 = celui du téléphone.
   int _debitChoisi = 0;
+
   /// Débit annoncé ou appliqué par le téléphone.
   int? _debitTelephone;
   int _rotation = 0;
   bool _miroir = false;
+
+  /// Caméra du téléphone : "arriere", "avant", ou vide si inconnue.
+  String _camera = '';
   StreamSubscription<EvenementUi>? _abonnement;
 
   Timer? _minuteurApercu;
@@ -109,8 +113,11 @@ class _EcranPrincipalState extends State<EcranPrincipal> {
       });
     } catch (e) {
       if (mounted) {
-        setState(() => _erreurUsb = 'adb introuvable. Il est livré avec l\'application : '
-            'réinstalle-la, ou installe les outils Android (platform-tools).');
+        setState(
+          () => _erreurUsb =
+              'adb introuvable. Il est livré avec l\'application : '
+              'réinstalle-la, ou installe les outils Android (platform-tools).',
+        );
       }
     } finally {
       _rechercheUsb = false;
@@ -127,9 +134,14 @@ class _EcranPrincipalState extends State<EcranPrincipal> {
       _stats = null;
       _batterie = null;
     });
-    _abonnement = _service.connecter(destination).listen(_surEvenement, onError: (Object e) {
-      if (mounted) setState(() => _message = '$e');
-    });
+    _abonnement = _service
+        .connecter(destination)
+        .listen(
+          _surEvenement,
+          onError: (Object e) {
+            if (mounted) setState(() => _message = '$e');
+          },
+        );
   }
 
   void _connecterIp() {
@@ -163,6 +175,9 @@ class _EcranPrincipalState extends State<EcranPrincipal> {
           _appareil = e.texte;
           _message = null;
           _debitTelephone = e.debitKbps.round();
+          _camera = e.camera;
+        case GenreEvenement.cameraChangee:
+          _camera = e.camera;
         case GenreEvenement.debitApplique:
           _debitTelephone = e.debitKbps.round();
         case GenreEvenement.statistiques:
@@ -325,30 +340,28 @@ class _EcranPrincipalState extends State<EcranPrincipal> {
         ),
       const SizedBox(height: 8),
       const _Titre('Adresse IP'),
-      Row(children: [
-        Expanded(
-          child: TextField(
-            key: const Key('champ-ip'),
-            controller: _ip,
-            decoration: const InputDecoration(hintText: '192.168.1.42', isDense: true),
-            onSubmitted: (_) => _connecterIp(),
+      Row(
+        children: [
+          Expanded(
+            child: TextField(
+              key: const Key('champ-ip'),
+              controller: _ip,
+              decoration: const InputDecoration(hintText: '192.168.1.42', isDense: true),
+              onSubmitted: (_) => _connecterIp(),
+            ),
           ),
-        ),
-        const SizedBox(width: 8),
-        SizedBox(
-          width: 72,
-          child: TextField(
-            controller: _port,
-            decoration: const InputDecoration(labelText: 'Port', isDense: true),
+          const SizedBox(width: 8),
+          SizedBox(
+            width: 72,
+            child: TextField(
+              controller: _port,
+              decoration: const InputDecoration(labelText: 'Port', isDense: true),
+            ),
           ),
-        ),
-      ]),
-      const SizedBox(height: 8),
-      FilledButton(
-        key: const Key('bouton-connecter'),
-        onPressed: _connecterIp,
-        child: const Text('Se connecter'),
+        ],
       ),
+      const SizedBox(height: 8),
+      FilledButton(key: const Key('bouton-connecter'), onPressed: _connecterIp, child: const Text('Se connecter')),
     ];
   }
 
@@ -362,24 +375,41 @@ class _EcranPrincipalState extends State<EcranPrincipal> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(children: [
-              Icon(connecte ? Icons.videocam : Icons.sync, color: connecte ? Colors.green : null),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  connecte ? 'Connecté' : 'Connexion à $_cible...',
-                  style: theme.textTheme.titleMedium,
+            Row(
+              children: [
+                Icon(connecte ? Icons.videocam : Icons.sync, color: connecte ? Colors.green : null),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(connecte ? 'Connecté' : 'Connexion à $_cible...', style: theme.textTheme.titleMedium),
                 ),
-              ),
-            ]),
+              ],
+            ),
             if (connecte) ...[
               const SizedBox(height: 8),
               Text(_appareil),
+              if (_camera == 'arriere' || _camera == 'avant') ...[
+                const SizedBox(height: 8),
+                SegmentedButton<String>(
+                  key: const Key('choix-camera'),
+                  segments: const [
+                    ButtonSegment(value: 'arriere', icon: Icon(Icons.camera_rear), label: Text('Arrière')),
+                    ButtonSegment(value: 'avant', icon: Icon(Icons.camera_front), label: Text('Avant')),
+                  ],
+                  selected: {_camera},
+                  onSelectionChanged: (c) {
+                    // Affiché tout de suite ; le téléphone confirme quand l'autre caméra tourne.
+                    setState(() => _camera = c.first);
+                    _service.changerCamera(c.first);
+                  },
+                ),
+              ],
             ],
             if (s != null && connecte) ...[
               const SizedBox(height: 8),
-              Text('${s.largeur}x${s.hauteur} · ${s.ips.toStringAsFixed(0)} i/s · '
-                  '${s.debitKbps.toStringAsFixed(0)} kbit/s'),
+              Text(
+                '${s.largeur}x${s.hauteur} · ${s.ips.toStringAsFixed(0)} i/s · '
+                '${s.debitKbps.toStringAsFixed(0)} kbit/s',
+              ),
               Text('Latence réseau : ${s.latenceMs != null ? '~${s.latenceMs} ms' : '?'}'),
               if (s.sautees > 0) Text('${s.sautees} images sautées (réseau lent)'),
             ],
@@ -409,9 +439,7 @@ class _EcranPrincipalState extends State<EcranPrincipal> {
         child: image != null
             ? RawImage(image: image, fit: BoxFit.contain)
             : Text(
-                _etat == _Etat.deconnecte
-                    ? 'Choisis un téléphone à gauche'
-                    : 'En attente de la vidéo...',
+                _etat == _Etat.deconnecte ? 'Choisis un téléphone à gauche' : 'En attente de la vidéo...',
                 style: const TextStyle(color: Colors.white70),
               ),
       ),
@@ -432,10 +460,10 @@ class _CarteWebcam extends StatelessWidget {
     final (icone, titre, detail) = switch (e) {
       null => (Icons.hourglass_empty, 'Webcam virtuelle', 'Préparation...'),
       EtatWebcam(disponible: true) => (
-          Icons.videocam,
-          'Webcam « Phone to Webcam » prête',
-          utilisee ? 'Utilisée par une application' : 'Choisis-la dans Zoom, Teams, Discord, OBS...',
-        ),
+        Icons.videocam,
+        'Webcam « Phone to Webcam » prête',
+        utilisee ? 'Utilisée par une application' : 'Choisis-la dans Zoom, Teams, Discord, OBS...',
+      ),
       EtatWebcam(:final message) => (Icons.videocam_off, 'Webcam virtuelle indisponible', message),
     };
     return Card(
@@ -485,24 +513,26 @@ class _CarteReglages extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(children: [
-              Text('Qualité', style: theme.textTheme.titleSmall),
-              const SizedBox(width: 16),
-              Expanded(
-                child: DropdownButton<int>(
-                  key: const Key('choix-debit'),
-                  isExpanded: true,
-                  value: debitChoisi,
-                  items: [
-                    for (final e in debits.entries) DropdownMenuItem(value: e.key, child: Text(e.value)),
-                  ],
-                  onChanged: (v) => surDebit(v ?? 0),
+            Row(
+              children: [
+                Text('Qualité', style: theme.textTheme.titleSmall),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: DropdownButton<int>(
+                    key: const Key('choix-debit'),
+                    isExpanded: true,
+                    value: debitChoisi,
+                    items: [for (final e in debits.entries) DropdownMenuItem(value: e.key, child: Text(e.value))],
+                    onChanged: (v) => surDebit(v ?? 0),
+                  ),
                 ),
-              ),
-            ]),
+              ],
+            ),
             if (telephone != null && telephone > 0)
-              Text('Débit du téléphone : ${(telephone / 1000).toStringAsFixed(1)} Mbit/s',
-                  style: theme.textTheme.bodySmall),
+              Text(
+                'Débit du téléphone : ${(telephone / 1000).toStringAsFixed(1)} Mbit/s',
+                style: theme.textTheme.bodySmall,
+              ),
             const SizedBox(height: 8),
             Text('Rotation', style: theme.textTheme.titleSmall),
             const SizedBox(height: 4),
@@ -543,10 +573,12 @@ class _Titre extends StatelessWidget {
   Widget build(BuildContext context) {
     return SizedBox(
       height: 40,
-      child: Row(children: [
-        Expanded(child: Text(texte, style: Theme.of(context).textTheme.titleSmall)),
-        ?action,
-      ]),
+      child: Row(
+        children: [
+          Expanded(child: Text(texte, style: Theme.of(context).textTheme.titleSmall)),
+          ?action,
+        ],
+      ),
     );
   }
 }
@@ -556,7 +588,7 @@ class _Sablier extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => const Padding(
-        padding: EdgeInsets.all(12),
-        child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
-      );
+    padding: EdgeInsets.all(12),
+    child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+  );
 }

@@ -38,6 +38,10 @@ Future<void> deconnecter() => RustLib.instance.api.crateApiPcDeconnecter();
 Future<void> changerDebit({required int kbps}) =>
     RustLib.instance.api.crateApiPcChangerDebit(kbps: kbps);
 
+/// Passe à la caméra « arriere » ou « avant » du téléphone sans couper la vidéo.
+Future<void> changerCamera({required String camera}) =>
+    RustLib.instance.api.crateApiPcChangerCamera(camera: camera);
+
 /// Rotation (0, 90, 180, 270 degrés, sens horaire) et miroir de l'image, appliqués
 /// à la webcam et à l'aperçu dès l'image suivante.
 Future<void> orienter({required int rotation, required bool miroir}) =>
@@ -121,6 +125,9 @@ class EvenementUi {
   final int? batterie;
   final bool enCharge;
 
+  /// Caméra en cours : « arriere » ou « avant » (vide si inconnue).
+  final String camera;
+
   const EvenementUi({
     required this.genre,
     required this.texte,
@@ -132,6 +139,7 @@ class EvenementUi {
     required this.sautees,
     this.batterie,
     required this.enCharge,
+    required this.camera,
   });
 
   @override
@@ -145,7 +153,8 @@ class EvenementUi {
       latenceMs.hashCode ^
       sautees.hashCode ^
       batterie.hashCode ^
-      enCharge.hashCode;
+      enCharge.hashCode ^
+      camera.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -161,7 +170,8 @@ class EvenementUi {
           latenceMs == other.latenceMs &&
           sautees == other.sautees &&
           batterie == other.batterie &&
-          enCharge == other.enCharge;
+          enCharge == other.enCharge &&
+          camera == other.camera;
 }
 
 enum GenreEvenement {
@@ -176,6 +186,9 @@ enum GenreEvenement {
 
   /// Le téléphone a appliqué le débit demandé (`debit_kbps`).
   debitApplique,
+
+  /// Le téléphone est passé à une autre caméra (`camera`).
+  cameraChangee,
 }
 
 /// Image d'aperçu en RGBA.

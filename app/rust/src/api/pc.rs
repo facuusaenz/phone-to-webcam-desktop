@@ -121,6 +121,8 @@ pub enum GenreEvenement {
     Avertissement,
     /// Le téléphone a appliqué le débit demandé (`debit_kbps`).
     DebitApplique,
+    /// Le téléphone est passé à une autre caméra (`camera`).
+    CameraChangee,
 }
 
 /// Événement du moteur, à plat pour rester simple côté Dart.
@@ -136,6 +138,8 @@ pub struct EvenementUi {
     pub sautees: u32,
     pub batterie: Option<u32>,
     pub en_charge: bool,
+    /// Caméra en cours : « arriere » ou « avant » (vide si inconnue).
+    pub camera: String,
 }
 
 impl EvenementUi {
@@ -151,6 +155,7 @@ impl EvenementUi {
             sautees: 0,
             batterie: None,
             en_charge: false,
+            camera: String::new(),
         }
     }
 }
@@ -164,7 +169,8 @@ fn traduire(ev: Evenement) -> EvenementUi {
             hauteur,
             ips: ips as f32,
             debit_kbps: debit as f32 / 1000.0,
-            ..EvenementUi::nouveau(G::Connecte, format!("{appareil} ({systeme}), caméra {camera}"))
+            camera: camera.clone(),
+            ..EvenementUi::nouveau(G::Connecte, format!("{appareil} ({systeme})"))
         },
         Evenement::Statistiques { largeur, hauteur, ips, debit_kbps, latence_ms, sautees } => EvenementUi {
             largeur,
@@ -184,6 +190,10 @@ fn traduire(ev: Evenement) -> EvenementUi {
         Evenement::WebcamUtilisee(false) => EvenementUi::nouveau(G::WebcamLiberee, String::new()),
         Evenement::Deconnecte { raison } => EvenementUi::nouveau(G::Deconnecte, raison),
         Evenement::Avertissement(a) => EvenementUi::nouveau(G::Avertissement, a),
+        Evenement::CameraChangee(camera) => EvenementUi {
+            camera,
+            ..EvenementUi::nouveau(G::CameraChangee, String::new())
+        },
         Evenement::DebitApplique(d) => EvenementUi {
             debit_kbps: d as f32 / 1000.0,
             ..EvenementUi::nouveau(G::DebitApplique, String::new())
@@ -208,6 +218,7 @@ pub fn connecter(destination: DestinationUi, evenements: StreamSink<EvenementUi>
         largeur_apercu_max: LARGEUR_APERCU,
         debit: (debit > 0).then_some(debit * 1000),
         orientation: *ORIENTATION.lock().unwrap(),
+        camera: None,
     };
     let moteur = Moteur::demarrer(dest, reglages, webcam, move |ev| {
         let _ = evenements.add(traduire(ev));
@@ -233,6 +244,13 @@ pub fn changer_debit(kbps: u32) {
     }
     if let Some(m) = MOTEUR.lock().unwrap().as_ref() {
         m.changer_debit(kbps * 1000);
+    }
+}
+
+/// Passe à la caméra « arriere » ou « avant » du téléphone sans couper la vidéo.
+pub fn changer_camera(camera: String) {
+    if let Some(m) = MOTEUR.lock().unwrap().as_ref() {
+        m.changer_camera(&camera);
     }
 }
 

@@ -69,7 +69,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 769137077;
+  int get rustContentHash => 836688876;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -82,6 +82,8 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
 
 abstract class RustLibApi extends BaseApi {
   ImageUi? crateApiPcApercu({required BigInt numeroConnu});
+
+  Future<void> crateApiPcChangerCamera({required String camera});
 
   Future<void> crateApiPcChangerDebit({required int kbps});
 
@@ -139,6 +141,34 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "apercu", argNames: ["numeroConnu"]);
 
   @override
+  Future<void> crateApiPcChangerCamera({required String camera}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(camera, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 2,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiPcChangerCameraConstMeta,
+        argValues: [camera],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiPcChangerCameraConstMeta =>
+      const TaskConstMeta(debugName: "changer_camera", argNames: ["camera"]);
+
+  @override
   Future<void> crateApiPcChangerDebit({required int kbps}) {
     return handler.executeNormal(
       NormalTask(
@@ -148,7 +178,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 2,
+            funcId: 3,
             port: port_,
           );
         },
@@ -178,7 +208,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 3,
+            funcId: 4,
             port: port_,
           );
         },
@@ -214,7 +244,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 4,
+              funcId: 5,
               port: port_,
             );
           },
@@ -245,7 +275,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 5,
+            funcId: 6,
             port: port_,
           );
         },
@@ -272,7 +302,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 6,
+            funcId: 7,
             port: port_,
           );
         },
@@ -299,7 +329,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 7,
+            funcId: 8,
             port: port_,
           );
         },
@@ -331,7 +361,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 8,
+            funcId: 9,
             port: port_,
           );
         },
@@ -357,7 +387,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 9)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 10)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_u_16,
@@ -382,7 +412,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 10,
+            funcId: 11,
             port: port_,
           );
         },
@@ -480,8 +510,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   EvenementUi dco_decode_evenement_ui(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 10)
-      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
+    if (arr.length != 11)
+      throw Exception('unexpected arr length: expect 11 but see ${arr.length}');
     return EvenementUi(
       genre: dco_decode_genre_evenement(arr[0]),
       texte: dco_decode_String(arr[1]),
@@ -493,6 +523,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       sautees: dco_decode_u_32(arr[7]),
       batterie: dco_decode_opt_box_autoadd_u_32(arr[8]),
       enCharge: dco_decode_bool(arr[9]),
+      camera: dco_decode_String(arr[10]),
     );
   }
 
@@ -711,6 +742,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_sautees = sse_decode_u_32(deserializer);
     var var_batterie = sse_decode_opt_box_autoadd_u_32(deserializer);
     var var_enCharge = sse_decode_bool(deserializer);
+    var var_camera = sse_decode_String(deserializer);
     return EvenementUi(
       genre: var_genre,
       texte: var_texte,
@@ -722,6 +754,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       sautees: var_sautees,
       batterie: var_batterie,
       enCharge: var_enCharge,
+      camera: var_camera,
     );
   }
 
@@ -968,6 +1001,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_32(self.sautees, serializer);
     sse_encode_opt_box_autoadd_u_32(self.batterie, serializer);
     sse_encode_bool(self.enCharge, serializer);
+    sse_encode_String(self.camera, serializer);
   }
 
   @protected

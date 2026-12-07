@@ -30,6 +30,9 @@ abstract class ServicePc {
 
   /// Rotation (0, 90, 180, 270, sens horaire) et miroir de l'image.
   Future<void> orienter(int rotation, bool miroir);
+
+  /// Passe à la caméra "arriere" ou "avant" du téléphone sans couper la vidéo.
+  Future<void> changerCamera(String camera);
 }
 
 class ServiceRust implements ServicePc {
@@ -47,8 +50,7 @@ class ServiceRust implements ServicePc {
   Future<List<pc.TelephoneUsb>> telephonesUsb() => pc.telephonesUsb();
 
   @override
-  Stream<pc.EvenementUi> connecter(pc.DestinationUi destination) =>
-      pc.connecter(destination: destination);
+  Stream<pc.EvenementUi> connecter(pc.DestinationUi destination) => pc.connecter(destination: destination);
 
   @override
   Future<void> deconnecter() => pc.deconnecter();
@@ -58,6 +60,9 @@ class ServiceRust implements ServicePc {
 
   @override
   Future<void> orienter(int rotation, bool miroir) => pc.orienter(rotation: rotation, miroir: miroir);
+
+  @override
+  Future<void> changerCamera(String camera) => pc.changerCamera(camera: camera);
 
   @override
   ImageApercu? apercu(BigInt numeroConnu) {

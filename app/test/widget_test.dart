@@ -22,8 +22,9 @@ class FauxService implements ServicePc {
       const EtatWebcam(disponible: true, message: 'Webcam « Phone to Webcam » prête');
 
   @override
-  Future<List<TelephoneWifi>> chercherTelephones(Duration duree) async =>
-      const [TelephoneWifi(nom: 'Pixel de test', adresse: '192.168.1.20', port: 47470)];
+  Future<List<TelephoneWifi>> chercherTelephones(Duration duree) async => const [
+    TelephoneWifi(nom: 'Pixel de test', adresse: '192.168.1.20', port: 47470),
+  ];
 
   @override
   Future<List<TelephoneUsb>> telephonesUsb() async => usb;
@@ -48,20 +49,26 @@ class FauxService implements ServicePc {
 
   @override
   Future<void> orienter(int rotation, bool miroir) async => orientation = (rotation, miroir);
+
+  String? camera;
+
+  @override
+  Future<void> changerCamera(String c) async => camera = c;
 }
 
-EvenementUi evenement(GenreEvenement genre, {String texte = '', int? batterie}) => EvenementUi(
-      genre: genre,
-      texte: texte,
-      largeur: 1280,
-      hauteur: 720,
-      ips: 30,
-      debitKbps: 4000,
-      latenceMs: 12,
-      sautees: 0,
-      batterie: batterie,
-      enCharge: false,
-    );
+EvenementUi evenement(GenreEvenement genre, {String texte = '', int? batterie, String camera = ''}) => EvenementUi(
+  genre: genre,
+  texte: texte,
+  largeur: 1280,
+  hauteur: 720,
+  ips: 30,
+  debitKbps: 4000,
+  latenceMs: 12,
+  sautees: 0,
+  batterie: batterie,
+  enCharge: false,
+  camera: camera,
+);
 
 void main() {
   testWidgets('liste les téléphones et se connecte par IP', (tester) async {
@@ -83,7 +90,7 @@ void main() {
     expect(service.derniere?.port, 47470);
     expect(service.derniere?.usb, isFalse);
 
-    service.evenements.add(evenement(GenreEvenement.connecte, texte: 'Pixel de test (Android 15)'));
+    service.evenements.add(evenement(GenreEvenement.connecte, texte: 'Pixel de test (Android 15)', camera: 'arriere'));
     service.evenements.add(evenement(GenreEvenement.statistiques));
     service.evenements.add(evenement(GenreEvenement.batterie, batterie: 80));
     await tester.pump();
@@ -91,6 +98,13 @@ void main() {
     expect(find.text('Connecté'), findsOneWidget);
     expect(find.textContaining('1280x720'), findsOneWidget);
     expect(find.textContaining('80 %'), findsOneWidget);
+
+    // Changement de caméra pendant la diffusion.
+    await tester.tap(find.text('Avant'));
+    await tester.pump();
+    expect(service.camera, 'avant');
+    service.evenements.add(evenement(GenreEvenement.cameraChangee, camera: 'avant'));
+    await tester.pump();
 
     await tester.ensureVisible(find.byKey(const Key('bouton-deconnecter')));
     await tester.pump();
@@ -149,7 +163,11 @@ void main() {
     await tester.pump();
 
     await tester.tap(find.byKey(const Key('choix-debit')));
-    await tester.pumpAndSettle(const Duration(milliseconds: 100), EnginePhase.sendSemanticsUpdate, const Duration(seconds: 2));
+    await tester.pumpAndSettle(
+      const Duration(milliseconds: 100),
+      EnginePhase.sendSemanticsUpdate,
+      const Duration(seconds: 2),
+    );
     await tester.tap(find.text('Haute (8 Mbit/s)').last);
     await tester.pump(const Duration(milliseconds: 500));
     expect(service.debit, 8000);
