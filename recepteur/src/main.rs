@@ -1,0 +1,292 @@
+//! phonecam-recepteur : récepteur PC simple pour le premier jalon.
+//!
+//! Se connecte à l'application mobile (Wi-Fi ou USB), décode le flux H.264
+//! et l'affiche dans une fenêtre. La caméra virtuelle viendra ensuite.
+
+use std::fs::File;
+use std::io::Write;
+use std::path::PathBuf;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result, bail};
+use clap::Parser;
+use minifb::{Key, ScaleMode, Window, WindowOptions};
+use openh264::decoder::Decoder;
+use openh264::formats::YUVSource;
+use phonecam_core::connexion::{Connexion, Evenement};
+use phonecam_core::{PORT_PAR_DEFAUT, decouverte, usb};
+
+#[derive(Parser, Debug)]
+#[command(
+    name = "phonecam-recepteur",
+    version,
+    about = "Affiche sur le PC la caméra du téléphone (PhoneCam, premier jalon)"
+)]
+struct Options {
+    /// Adresse IP du téléphone (affichée dans l'application mobile).
+    #[arg(long, conflicts_with_all = ["usb", "chercher"])]
+    ip: Option<String>,
+
+    /// Connexion par câble USB (Android, débogage USB activé, adb requis).
+    #[arg(long)]
+    usb: bool,
+
+    /// Numéro de série adb du téléphone, si plusieurs sont branchés.
+    #[arg(long, requires = "usb")]
+    serie: Option<String>,
+
+    /// Cherche les téléphones sur le Wi-Fi (mDNS) et se connecte au premier trouvé.
+    #[arg(long)]
+    chercher: bool,
+
+    /// Port TCP de l'application mobile.
+    #[arg(long, default_value_t = PORT_PAR_DEFAUT)]
+    port: u16,
+
+    /// Enregistre aussi le flux brut dans un fichier .h264 (lisible par VLC ou ffplay).
+    #[arg(long)]
+    enregistrer: Option<PathBuf>,
+
+    /// N'ouvre pas de fenêtre (utile pour tester le débit seul).
+    #[arg(long)]
+    sans_fenetre: bool,
+}
+
+fn main() {
+    let opts = Options::parse();
+    if let Err(e) = executer(opts) {
+        eprintln!("Erreur : {e:#}");
+        std::process::exit(1);
+    }
+}
+
+/// Détermine l'hôte et le port auxquels se connecter.
+fn destination(opts: &Options) -> Result<(String, u16)> {
+    if opts.usb {
+        let appareils = usb::lister_appareils()?;
+        if appareils.is_empty() {
+            bail!(
+                "aucun téléphone Android détecté par adb. Branche le câble, active le débogage USB \
+                 et accepte l'autorisation sur le téléphone."
+            );
+        }
+        if opts.serie.is_none() && appareils.len() > 1 {
+            bail!("plusieurs téléphones branchés, précise --serie parmi : {}", appareils.join(", "));
+        }
+        usb::rediriger_port(opts.serie.as_deref(), opts.port, opts.port)?;
+        println!("USB : port {} redirigé vers le téléphone via adb", opts.port);
+        return Ok(("127.0.0.1".into(), opts.port));
+    }
+    if let Some(ip) = &opts.ip {
+        return Ok((ip.clone(), opts.port));
+    }
+    if opts.chercher {
+        println!("Recherche des téléphones sur le Wi-Fi pendant 4 secondes...");
+        let trouves = decouverte::chercher(Duration::from_secs(4))?;
+        for t in &trouves {
+            println!("  - {} ({}:{})", t.nom, t.adresse, t.port);
+        }
+        let premier = trouves.first().context(
+            "aucun téléphone trouvé. Vérifie que l'application mobile diffuse et que le PC est sur \
+             le même Wi-Fi, ou utilise --ip",
+        )?;
+        return Ok((premier.adresse.to_string(), premier.port));
+    }
+    bail!("indique --ip <adresse>, --usb ou --chercher (voir --help)")
+}
+
+fn executer(opts: Options) -> Result<()> {
+    let (hote, port) = destination(&opts)?;
+    let mut fichier = match &opts.enregistrer {
+        Some(p) => Some(File::create(p).with_context(|| format!("création de {}", p.display()))?),
+        None => None,
+    };
+
+    let mut fenetre: Option<Window> = None;
+    let mut affichage = Affichage::default();
+
+    loop {
+        println!("Connexion à {hote}:{port}...");
+        let connexion = match Connexion::ouvrir(&hote, port, "phonecam-recepteur") {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("{e:#}. Nouvel essai dans 2 secondes.");
+                if fenetre_fermee(&fenetre) {
+                    return Ok(());
+                }
+                thread::sleep(Duration::from_secs(2));
+                continue;
+            }
+        };
+        let h = &connexion.hello;
+        println!(
+            "Connecté à {} ({}) : caméra {}, {}x{}, {} i/s, {} kbit/s",
+            h.appareil,
+            h.systeme,
+            h.camera,
+            h.largeur,
+            h.hauteur,
+            h.ips,
+            h.debit / 1000
+        );
+        affichage.appareil = h.appareil.clone();
+
+        if fenetre.is_none() && !opts.sans_fenetre {
+            let mut w = Window::new(
+                "PhoneCam",
+                h.largeur.max(320) as usize,
+                h.hauteur.max(240) as usize,
+                WindowOptions { resize: true, scale_mode: ScaleMode::AspectRatioStretch, ..Default::default() },
+            )
+            .context("ouverture de la fenêtre")?;
+            w.set_target_fps(120);
+            fenetre = Some(w);
+        }
+
+        let raison = recevoir(&connexion, &mut fenetre, &mut fichier, &mut affichage)?;
+        match raison {
+            FinReception::FenetreFermee => return Ok(()),
+            FinReception::Coupure(r) => {
+                eprintln!("Connexion perdue ({r}). Reconnexion...");
+                thread::sleep(Duration::from_secs(1));
+            }
+        }
+    }
+}
+
+enum FinReception {
+    FenetreFermee,
+    Coupure(String),
+}
+
+#[derive(Default)]
+struct Affichage {
+    appareil: String,
+    largeur: usize,
+    hauteur: usize,
+    tampon: Vec<u32>,
+    rgb: Vec<u8>,
+    images: u32,
+    octets: u64,
+    latence: Option<Duration>,
+    debut_mesure: Option<Instant>,
+    ips_mesurees: f32,
+    debit_mesure: f32,
+}
+
+fn fenetre_fermee(f: &Option<Window>) -> bool {
+    matches!(f, Some(w) if !w.is_open() || w.is_key_down(Key::Escape))
+}
+
+fn recevoir(
+    connexion: &Connexion,
+    fenetre: &mut Option<Window>,
+    fichier: &mut Option<File>,
+    aff: &mut Affichage,
+) -> Result<FinReception> {
+    let mut decodeur = Decoder::new().context("création du décodeur H.264")?;
+    // Tant qu'on n'a pas vu d'image clé, on ne peut rien décoder.
+    let mut attend_cle = true;
+    let _ = connexion.emetteur.demander_image_cle();
+    aff.debut_mesure = Some(Instant::now());
+
+    loop {
+        if fenetre_fermee(fenetre) {
+            return Ok(FinReception::FenetreFermee);
+        }
+
+        // On vide la file : toutes les images doivent passer au décodeur (références H.264),
+        // mais seule la dernière est affichée. Ainsi le retard ne s'accumule pas.
+        let mut nouvelle_image = false;
+        let mut attente = Duration::from_millis(5);
+        let debut_lot = Instant::now();
+        // Au plus ~30 ms de décodage avant de rafraîchir la fenêtre et les statistiques.
+        while debut_lot.elapsed() < Duration::from_millis(30) {
+            let ev = match connexion.evenements.recv_timeout(attente) {
+                Ok(ev) => ev,
+                Err(_) => break,
+            };
+            attente = Duration::ZERO;
+            match ev {
+                Evenement::Video(img) => {
+                    aff.octets += img.donnees.len() as u64;
+                    if let Some(f) = fichier.as_mut() {
+                        f.write_all(&img.donnees)?;
+                    }
+                    if attend_cle && !(img.est_cle() || img.est_config()) {
+                        continue;
+                    }
+                    if img.est_cle() {
+                        attend_cle = false;
+                    }
+                    match decodeur.decode(&img.donnees) {
+                        Ok(Some(yuv)) => {
+                            let (l, h) = yuv.dimensions();
+                            if aff.rgb.len() != l * h * 3 {
+                                aff.rgb = vec![0; l * h * 3];
+                                aff.tampon = vec![0; l * h];
+                            }
+                            aff.largeur = l;
+                            aff.hauteur = h;
+                            if fenetre.is_some() {
+                                yuv.write_rgb8(&mut aff.rgb);
+                            }
+                            aff.images += 1;
+                            nouvelle_image = true;
+                        }
+                        Ok(None) => {}
+                        Err(e) => {
+                            eprintln!("Erreur de décodage ({e}), demande d'une image clé");
+                            attend_cle = true;
+                            let _ = connexion.emetteur.demander_image_cle();
+                        }
+                    }
+                }
+                Evenement::Latence(rtt) => aff.latence = Some(rtt / 2),
+                Evenement::Statut(s) => {
+                    if let Some(b) = s.batterie {
+                        println!("Batterie du téléphone : {b} %");
+                    }
+                }
+                Evenement::Fermee(r) => return Ok(FinReception::Coupure(r)),
+            }
+        }
+
+        // Statistiques toutes les secondes.
+        if let Some(d) = aff.debut_mesure {
+            let e = d.elapsed();
+            if e >= Duration::from_secs(1) {
+                aff.ips_mesurees = aff.images as f32 / e.as_secs_f32();
+                aff.debit_mesure = aff.octets as f32 * 8.0 / 1000.0 / e.as_secs_f32();
+                aff.images = 0;
+                aff.octets = 0;
+                aff.debut_mesure = Some(Instant::now());
+                let titre = format!(
+                    "PhoneCam - {} - {}x{} - {:.0} i/s - {:.0} kbit/s - réseau ~{} ms",
+                    aff.appareil,
+                    aff.largeur,
+                    aff.hauteur,
+                    aff.ips_mesurees,
+                    aff.debit_mesure,
+                    aff.latence.map(|l| l.as_millis().to_string()).unwrap_or("?".into())
+                );
+                match fenetre.as_mut() {
+                    Some(w) => w.set_title(&titre),
+                    None => println!("{titre}"),
+                }
+            }
+        }
+
+        if let Some(w) = fenetre.as_mut() {
+            if nouvelle_image {
+                for (px, c) in aff.tampon.iter_mut().zip(aff.rgb.chunks_exact(3)) {
+                    *px = (c[0] as u32) << 16 | (c[1] as u32) << 8 | c[2] as u32;
+                }
+                w.update_with_buffer(&aff.tampon, aff.largeur, aff.hauteur)?;
+            } else {
+                w.update();
+            }
+        }
+    }
+}
