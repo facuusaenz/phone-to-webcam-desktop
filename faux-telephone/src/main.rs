@@ -6,7 +6,7 @@
 
 use std::io::{BufReader, BufWriter};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -53,6 +53,10 @@ fn main() -> Result<()> {
     Ok(())
 }
 
+/// Limites du débit accepté par CONFIG, comme sur le vrai téléphone.
+const DEBIT_MIN: u32 = 250_000;
+const DEBIT_MAX: u32 = 20_000_000;
+
 fn servir(flux: TcpStream, o: &Options) -> Result<()> {
     flux.set_nodelay(true)?;
     let mut lecteur = BufReader::new(flux.try_clone()?);
@@ -78,10 +82,13 @@ fn servir(flux: TcpStream, o: &Options) -> Result<()> {
 
     let cle_demandee = Arc::new(AtomicBool::new(true));
     let fini = Arc::new(AtomicBool::new(false));
+    // Débit demandé par le PC (CONFIG) ; l'encodeur est recréé quand il change.
+    let debit_demande = Arc::new(AtomicU32::new(debit));
     {
         let ecrivain = ecrivain.clone();
         let cle = cle_demandee.clone();
         let fini = fini.clone();
+        let debit_demande = debit_demande.clone();
         thread::spawn(move || {
             while let Ok(m) = lire_message(&mut lecteur) {
                 match m.type_message() {
@@ -92,6 +99,19 @@ fn servir(flux: TcpStream, o: &Options) -> Result<()> {
                             break;
                         }
                     }
+                    Some(TypeMessage::Config) => {
+                        let Ok(c) = serde_json::from_slice::<ConfigPc>(&m.contenu) else { continue };
+                        if let Some(d) = c.debit {
+                            let d = d.clamp(DEBIT_MIN, DEBIT_MAX);
+                            eprintln!("CONFIG : débit {} kbit/s", d / 1000);
+                            debit_demande.store(d, Ordering::Relaxed);
+                            let statut = Statut { debit: Some(d), ..Statut::default() };
+                            let r = Message::nouveau(TypeMessage::Status, serde_json::to_vec(&statut).unwrap());
+                            if ecrire_message(&mut *ecrivain.lock().unwrap(), &r).is_err() {
+                                break;
+                            }
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -99,11 +119,15 @@ fn servir(flux: TcpStream, o: &Options) -> Result<()> {
         });
     }
 
-    let config = EncoderConfig::new()
-        .bitrate(BitRate::from_bps(debit))
-        .max_frame_rate(FrameRate::from_hz(o.ips as f32))
-        .intra_frame_period(IntraFramePeriod::from_num_frames(o.ips * 2));
-    let mut encodeur = Encoder::with_api_config(OpenH264API::from_source(), config)?;
+    let creer_encodeur = |debit: u32| {
+        let config = EncoderConfig::new()
+            .bitrate(BitRate::from_bps(debit))
+            .max_frame_rate(FrameRate::from_hz(o.ips as f32))
+            .intra_frame_period(IntraFramePeriod::from_num_frames(o.ips * 2));
+        Encoder::with_api_config(OpenH264API::from_source(), config)
+    };
+    let mut debit_actuel = debit;
+    let mut encodeur = creer_encodeur(debit_actuel)?;
     let mut yuv = vec![0u8; o.largeur * o.hauteur * 3 / 2];
     let periode = Duration::from_secs_f64(1.0 / o.ips as f64);
     let debut = Instant::now();
@@ -111,6 +135,11 @@ fn servir(flux: TcpStream, o: &Options) -> Result<()> {
     while !fini.load(Ordering::Relaxed) {
         dessiner_mire(&mut yuv, o.largeur, o.hauteur, n);
         let tampon = YUVBuffer::from_vec(yuv.clone(), o.largeur, o.hauteur);
+        let d = debit_demande.load(Ordering::Relaxed);
+        if d != debit_actuel {
+            debit_actuel = d;
+            encodeur = creer_encodeur(d)?;
+        }
         if cle_demandee.swap(false, Ordering::Relaxed) {
             encodeur.force_intra_frame();
         }

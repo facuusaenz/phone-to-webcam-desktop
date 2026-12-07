@@ -26,10 +26,10 @@ compatible avec les versions futures.
 |------|----------|------------------|-----------------------------------------------------------|-----------|
 | 0x01 | HELLO    | les deux         | JSON (voir plus bas)                                      | fait      |
 | 0x02 | PAIR     | les deux         | code d'appairage                                          | à venir   |
-| 0x03 | CONFIG   | PC → téléphone   | JSON : caméra, résolution, i/s, débit                     | à venir   |
+| 0x03 | CONFIG   | PC → téléphone   | JSON : `debit` (fait) ; caméra, résolution, i/s (à venir)  | en partie |
 | 0x10 | VIDEO    | téléphone → PC   | drapeaux (1 octet) + horodatage µs (8 octets) + H.264 Annex B | fait  |
 | 0x20 | CONTROL  | PC → téléphone   | zoom, mise au point, exposition, lampe                    | à venir   |
-| 0x21 | STATUS   | téléphone → PC   | JSON : `batterie`, `en_charge`, `temperature`             | fait      |
+| 0x21 | STATUS   | téléphone → PC   | JSON : `batterie`, `en_charge`, `temperature`, `debit`    | fait      |
 | 0x22 | KEYFRAME | PC → téléphone   | vide : demande une image clé                              | fait      |
 | 0x30 | PING     | PC → téléphone   | horodatage du PC en µs (u64 gros-boutiste)                | fait      |
 | 0x31 | PONG     | téléphone → PC   | copie exacte du contenu du PING                           | fait      |
@@ -52,6 +52,22 @@ compatible avec les versions futures.
 4. Le PC envoie un `PING` par seconde pour mesurer la latence réseau, et un `KEYFRAME`
    au démarrage ou après une erreur de décodage.
 5. Le téléphone envoie un `STATUS` toutes les 10 secondes.
+
+## Réglages pendant la diffusion (CONFIG)
+
+Le PC peut changer le débit sans couper la vidéo :
+
+```json
+{"debit": 8000000}
+```
+
+Le téléphone borne la valeur entre 250 kbit/s et 20 Mbit/s, l'applique à l'encodeur
+(`MediaCodec.PARAMETER_KEY_VIDEO_BITRATE` sur Android) et répond tout de suite par un
+`STATUS` contenant `debit`, le débit réellement appliqué. Les champs absents ne changent
+pas. Le PC renvoie son choix à chaque reconnexion.
+
+La rotation et le miroir sont faits côté PC, après le décodage : ils ne passent pas par
+le protocole.
 
 ## Gestion du retard
 

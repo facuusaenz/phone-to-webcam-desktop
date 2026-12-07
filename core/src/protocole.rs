@@ -114,6 +114,15 @@ pub struct HelloPc {
     pub client: String,
 }
 
+/// CONFIG envoyé par le PC pour changer un réglage pendant la diffusion.
+/// Seuls les champs présents sont modifiés.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+pub struct ConfigPc {
+    /// Débit cible de l'encodeur, en bits par seconde.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub debit: Option<u32>,
+}
+
 /// STATUS envoyé par le téléphone.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Statut {
@@ -123,6 +132,9 @@ pub struct Statut {
     pub en_charge: Option<bool>,
     #[serde(default)]
     pub temperature: Option<f32>,
+    /// Débit actuel de l'encodeur (bits par seconde), renvoyé aussi après un CONFIG.
+    #[serde(default)]
+    pub debit: Option<u32>,
 }
 
 pub const DRAPEAU_CLE: u8 = 0b0000_0001;

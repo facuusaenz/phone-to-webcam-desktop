@@ -38,6 +38,12 @@ impl Emetteur {
     pub fn demander_image_cle(&self) -> std::io::Result<()> {
         self.envoyer(&Message::nouveau(TypeMessage::Keyframe, Vec::new()))
     }
+
+    /// Change des réglages du téléphone pendant la diffusion (message CONFIG).
+    pub fn configurer(&self, config: &ConfigPc) -> std::io::Result<()> {
+        let json = serde_json::to_vec(config).map_err(std::io::Error::other)?;
+        self.envoyer(&Message::nouveau(TypeMessage::Config, json))
+    }
 }
 
 pub struct Connexion {
@@ -90,7 +96,14 @@ impl Connexion {
                     let m = match lire_message(&mut lecteur) {
                         Ok(m) => m,
                         Err(e) => {
-                            let _ = tx.send(Evenement::Fermee(e.to_string()));
+                            let raison = match e.kind() {
+                                std::io::ErrorKind::UnexpectedEof => "le téléphone a coupé la connexion".to_string(),
+                                std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock => {
+                                    "le téléphone ne répond plus".to_string()
+                                }
+                                _ => e.to_string(),
+                            };
+                            let _ = tx.send(Evenement::Fermee(raison));
                             return;
                         }
                     };
