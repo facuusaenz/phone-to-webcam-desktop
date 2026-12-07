@@ -1,0 +1,165 @@
+//! faux-telephone : simule l'application mobile avec une mire animée.
+//!
+//! Sert à tester le récepteur PC sans téléphone :
+//!   faux-telephone            (écoute sur le port 47470)
+//!   phonecam-recepteur --ip 127.0.0.1
+
+use std::io::{BufReader, BufWriter};
+use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result, bail};
+use clap::Parser;
+use openh264::OpenH264API;
+use openh264::encoder::{BitRate, Encoder, EncoderConfig, FrameRate, FrameType, IntraFramePeriod};
+use openh264::formats::YUVBuffer;
+use phonecam_core::PORT_PAR_DEFAUT;
+use phonecam_core::protocole::*;
+
+#[derive(Parser)]
+#[command(about = "Simule l'application mobile PhoneCam avec une mire animée")]
+struct Options {
+    #[arg(long, default_value_t = PORT_PAR_DEFAUT)]
+    port: u16,
+    #[arg(long, default_value_t = 1280)]
+    largeur: usize,
+    #[arg(long, default_value_t = 720)]
+    hauteur: usize,
+    #[arg(long, default_value_t = 30)]
+    ips: u32,
+    /// Nombre d'images à envoyer avant de couper (0 = sans limite). Utile pour les tests.
+    #[arg(long, default_value_t = 0)]
+    images: u64,
+}
+
+fn main() -> Result<()> {
+    let o = Options::parse();
+    let ecoute = TcpListener::bind(("0.0.0.0", o.port)).context("ouverture du port")?;
+    println!("Faux téléphone en écoute sur le port {}", o.port);
+    for client in ecoute.incoming() {
+        let client = client?;
+        println!("Client connecté : {}", client.peer_addr()?);
+        match servir(client, &o) {
+            Ok(()) => println!("Fin de diffusion"),
+            Err(e) => println!("Client déconnecté : {e:#}"),
+        }
+        if o.images > 0 {
+            return Ok(());
+        }
+    }
+    Ok(())
+}
+
+fn servir(flux: TcpStream, o: &Options) -> Result<()> {
+    flux.set_nodelay(true)?;
+    let mut lecteur = BufReader::new(flux.try_clone()?);
+    let ecrivain = Arc::new(Mutex::new(BufWriter::new(flux)));
+
+    let premier = lire_message(&mut lecteur)?;
+    if premier.type_message() != Some(TypeMessage::Hello) {
+        bail!("le client n'a pas commencé par HELLO");
+    }
+    let debit = 2_500_000;
+    let hello = HelloTelephone {
+        proto: VERSION_PROTOCOLE,
+        appareil: "Faux téléphone".into(),
+        systeme: "simulation".into(),
+        camera: "mire".into(),
+        largeur: o.largeur as u32,
+        hauteur: o.hauteur as u32,
+        ips: o.ips,
+        debit,
+        cameras: vec!["mire".into()],
+    };
+    ecrire_message(&mut *ecrivain.lock().unwrap(), &Message::nouveau(TypeMessage::Hello, serde_json::to_vec(&hello)?))?;
+
+    let cle_demandee = Arc::new(AtomicBool::new(true));
+    let fini = Arc::new(AtomicBool::new(false));
+    {
+        let ecrivain = ecrivain.clone();
+        let cle = cle_demandee.clone();
+        let fini = fini.clone();
+        thread::spawn(move || {
+            while let Ok(m) = lire_message(&mut lecteur) {
+                match m.type_message() {
+                    Some(TypeMessage::Keyframe) => cle.store(true, Ordering::Relaxed),
+                    Some(TypeMessage::Ping) => {
+                        let r = Message::nouveau(TypeMessage::Pong, m.contenu);
+                        if ecrire_message(&mut *ecrivain.lock().unwrap(), &r).is_err() {
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            fini.store(true, Ordering::Relaxed);
+        });
+    }
+
+    let config = EncoderConfig::new()
+        .bitrate(BitRate::from_bps(debit))
+        .max_frame_rate(FrameRate::from_hz(o.ips as f32))
+        .intra_frame_period(IntraFramePeriod::from_num_frames(o.ips * 2));
+    let mut encodeur = Encoder::with_api_config(OpenH264API::from_source(), config)?;
+    let mut yuv = vec![0u8; o.largeur * o.hauteur * 3 / 2];
+    let periode = Duration::from_secs_f64(1.0 / o.ips as f64);
+    let debut = Instant::now();
+    let mut n: u64 = 0;
+    while !fini.load(Ordering::Relaxed) {
+        dessiner_mire(&mut yuv, o.largeur, o.hauteur, n);
+        let tampon = YUVBuffer::from_vec(yuv.clone(), o.largeur, o.hauteur);
+        if cle_demandee.swap(false, Ordering::Relaxed) {
+            encodeur.force_intra_frame();
+        }
+        let flux = encodeur.encode(&tampon)?;
+        let cle = matches!(flux.frame_type(), FrameType::IDR | FrameType::I);
+        let donnees = flux.to_vec();
+        if !donnees.is_empty() {
+            let img = ImageVideo {
+                drapeaux: if cle { DRAPEAU_CLE } else { 0 },
+                pts_us: debut.elapsed().as_micros() as u64,
+                donnees,
+            };
+            ecrire_message(&mut *ecrivain.lock().unwrap(), &Message::nouveau(TypeMessage::Video, img.encoder()))?;
+        }
+        n += 1;
+        if o.images > 0 && n >= o.images {
+            return Ok(());
+        }
+        let cible = debut + periode * n as u32;
+        if let Some(d) = cible.checked_duration_since(Instant::now()) {
+            thread::sleep(d);
+        }
+    }
+    Ok(())
+}
+
+/// Barres de couleur qui défilent, plus un carré blanc qui se déplace.
+fn dessiner_mire(yuv: &mut [u8], l: usize, h: usize, n: u64) {
+    // Couleurs (Y, U, V) : blanc, jaune, cyan, vert, magenta, rouge, bleu, noir.
+    const BARRES: [(u8, u8, u8); 8] = [
+        (235, 128, 128), (210, 16, 146), (170, 166, 16), (145, 54, 34),
+        (106, 202, 222), (81, 90, 240), (41, 240, 110), (16, 128, 128),
+    ];
+    let decalage = (n as usize * 4) % l;
+    let (y_plan, uv) = yuv.split_at_mut(l * h);
+    let (u_plan, v_plan) = uv.split_at_mut(l * h / 4);
+    let cote = h / 6;
+    let cx = (n as usize * 7) % (l - cote);
+    let cy = h / 2 - cote / 2;
+    for y in 0..h {
+        for x in 0..l {
+            let b = BARRES[((x + decalage) % l) * 8 / l];
+            let dans_carre = x >= cx && x < cx + cote && y >= cy && y < cy + cote;
+            y_plan[y * l + x] = if dans_carre { 235 } else { b.0 };
+            if y % 2 == 0 && x % 2 == 0 {
+                let i = (y / 2) * (l / 2) + x / 2;
+                u_plan[i] = if dans_carre { 128 } else { b.1 };
+                v_plan[i] = if dans_carre { 128 } else { b.2 };
+            }
+        }
+    }
+}
