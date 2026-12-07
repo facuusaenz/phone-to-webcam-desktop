@@ -33,6 +33,16 @@ Stream<EvenementUi> connecter({required DestinationUi destination}) =>
 /// Arrête la réception en cours (la webcam virtuelle reste disponible).
 Future<void> deconnecter() => RustLib.instance.api.crateApiPcDeconnecter();
 
+/// Demande au téléphone un débit en kbit/s, appliqué tout de suite et aux connexions
+/// suivantes. 0 : garder le débit choisi sur le téléphone (à la prochaine connexion).
+Future<void> changerDebit({required int kbps}) =>
+    RustLib.instance.api.crateApiPcChangerDebit(kbps: kbps);
+
+/// Rotation (0, 90, 180, 270 degrés, sens horaire) et miroir de l'image, appliqués
+/// à la webcam et à l'aperçu dès l'image suivante.
+Future<void> orienter({required int rotation, required bool miroir}) =>
+    RustLib.instance.api.crateApiPcOrienter(rotation: rotation, miroir: miroir);
+
 /// Dernière image d'aperçu si elle est plus récente que `numero_connu`.
 ImageUi? apercu({required BigInt numeroConnu}) =>
     RustLib.instance.api.crateApiPcApercu(numeroConnu: numeroConnu);
@@ -163,6 +173,9 @@ enum GenreEvenement {
   webcamLiberee,
   deconnecte,
   avertissement,
+
+  /// Le téléphone a appliqué le débit demandé (`debit_kbps`).
+  debitApplique,
 }
 
 /// Image d'aperçu en RGBA.

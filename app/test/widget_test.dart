@@ -39,6 +39,15 @@ class FauxService implements ServicePc {
 
   @override
   ImageApercu? apercu(BigInt numeroConnu) => null;
+
+  int? debit;
+  (int, bool)? orientation;
+
+  @override
+  Future<void> changerDebit(int kbps) async => debit = kbps;
+
+  @override
+  Future<void> orienter(int rotation, bool miroir) async => orientation = (rotation, miroir);
 }
 
 EvenementUi evenement(GenreEvenement genre, {String texte = '', int? batterie}) => EvenementUi(
@@ -56,7 +65,7 @@ EvenementUi evenement(GenreEvenement genre, {String texte = '', int? batterie}) 
 
 void main() {
   testWidgets('liste les téléphones et se connecte par IP', (tester) async {
-    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.physicalSize = const Size(1280, 1400);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
 
@@ -96,7 +105,7 @@ void main() {
   });
 
   testWidgets('passe en USB quand un téléphone est branché et s\'y connecte', (tester) async {
-    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.physicalSize = const Size(1280, 1400);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
 
@@ -126,6 +135,32 @@ void main() {
     expect(service.derniere?.usb, isTrue);
     expect(service.derniere?.serie, 'R58M12ABC');
     expect(find.textContaining('Galaxy A51 (USB)'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('change la qualité, la rotation et le miroir', (tester) async {
+    tester.view.physicalSize = const Size(1280, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final service = FauxService();
+    await tester.pumpWidget(PhoneToWebcamApp(service: service));
+    await tester.pump();
+
+    await tester.tap(find.byKey(const Key('choix-debit')));
+    await tester.pumpAndSettle(const Duration(milliseconds: 100), EnginePhase.sendSemanticsUpdate, const Duration(seconds: 2));
+    await tester.tap(find.text('Haute (8 Mbit/s)').last);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(service.debit, 8000);
+
+    await tester.tap(find.text('90°'));
+    await tester.pump();
+    expect(service.orientation, (90, false));
+
+    await tester.tap(find.byKey(const Key('miroir')));
+    await tester.pump();
+    expect(service.orientation, (90, true));
 
     await tester.pumpWidget(const SizedBox());
   });

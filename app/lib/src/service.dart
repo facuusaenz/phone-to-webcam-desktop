@@ -24,6 +24,12 @@ abstract class ServicePc {
   Stream<pc.EvenementUi> connecter(pc.DestinationUi destination);
   Future<void> deconnecter();
   ImageApercu? apercu(BigInt numeroConnu);
+
+  /// Débit demandé au téléphone en kbit/s (0 : celui choisi sur le téléphone).
+  Future<void> changerDebit(int kbps);
+
+  /// Rotation (0, 90, 180, 270, sens horaire) et miroir de l'image.
+  Future<void> orienter(int rotation, bool miroir);
 }
 
 class ServiceRust implements ServicePc {
@@ -46,6 +52,12 @@ class ServiceRust implements ServicePc {
 
   @override
   Future<void> deconnecter() => pc.deconnecter();
+
+  @override
+  Future<void> changerDebit(int kbps) => pc.changerDebit(kbps: kbps);
+
+  @override
+  Future<void> orienter(int rotation, bool miroir) => pc.orienter(rotation: rotation, miroir: miroir);
 
   @override
   ImageApercu? apercu(BigInt numeroConnu) {

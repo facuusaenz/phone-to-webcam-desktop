@@ -43,6 +43,13 @@ class _EcranPrincipalState extends State<EcranPrincipal> {
   String? _message;
   EvenementUi? _stats;
   int? _batterie;
+
+  /// Débit choisi sur le PC en kbit/s, 0 = celui du téléphone.
+  int _debitChoisi = 0;
+  /// Débit annoncé ou appliqué par le téléphone.
+  int? _debitTelephone;
+  int _rotation = 0;
+  bool _miroir = false;
   StreamSubscription<EvenementUi>? _abonnement;
 
   Timer? _minuteurApercu;
@@ -155,6 +162,9 @@ class _EcranPrincipalState extends State<EcranPrincipal> {
           _etat = _Etat.connecte;
           _appareil = e.texte;
           _message = null;
+          _debitTelephone = e.debitKbps.round();
+        case GenreEvenement.debitApplique:
+          _debitTelephone = e.debitKbps.round();
         case GenreEvenement.statistiques:
           _stats = e;
         case GenreEvenement.batterie:
@@ -211,6 +221,24 @@ class _EcranPrincipalState extends State<EcranPrincipal> {
         Text('Phone to Webcam', style: theme.textTheme.headlineSmall),
         const SizedBox(height: 12),
         _CarteWebcam(etat: _webcam, utilisee: _webcamUtilisee),
+        const SizedBox(height: 12),
+        _CarteReglages(
+          debitChoisi: _debitChoisi,
+          debitTelephone: _etat == _Etat.connecte ? _debitTelephone : null,
+          rotation: _rotation,
+          miroir: _miroir,
+          surDebit: (kbps) {
+            setState(() => _debitChoisi = kbps);
+            _service.changerDebit(kbps);
+          },
+          surOrientation: (rotation, miroir) {
+            setState(() {
+              _rotation = rotation;
+              _miroir = miroir;
+            });
+            _service.orienter(rotation, miroir);
+          },
+        ),
         const SizedBox(height: 12),
         if (_etat != _Etat.deconnecte) _carteConnexion(context) else ..._choixTelephone(context),
       ],
@@ -415,6 +443,91 @@ class _CarteWebcam extends StatelessWidget {
         leading: Icon(icone, color: e?.disponible == true ? theme.colorScheme.primary : null),
         title: Text(titre),
         subtitle: Text(detail),
+      ),
+    );
+  }
+}
+
+/// Qualité (débit) et orientation de l'image, modifiables à tout moment.
+class _CarteReglages extends StatelessWidget {
+  const _CarteReglages({
+    required this.debitChoisi,
+    required this.debitTelephone,
+    required this.rotation,
+    required this.miroir,
+    required this.surDebit,
+    required this.surOrientation,
+  });
+
+  final int debitChoisi;
+  final int? debitTelephone;
+  final int rotation;
+  final bool miroir;
+  final ValueChanged<int> surDebit;
+  final void Function(int rotation, bool miroir) surOrientation;
+
+  static const debits = <int, String>{
+    0: 'Choisie sur le téléphone',
+    1000: 'Wi-Fi lent (1 Mbit/s)',
+    2500: 'Économe (2,5 Mbit/s)',
+    4000: 'Normale (4 Mbit/s)',
+    8000: 'Haute (8 Mbit/s)',
+    12000: 'Très haute, USB (12 Mbit/s)',
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final telephone = debitTelephone;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(children: [
+              Text('Qualité', style: theme.textTheme.titleSmall),
+              const SizedBox(width: 16),
+              Expanded(
+                child: DropdownButton<int>(
+                  key: const Key('choix-debit'),
+                  isExpanded: true,
+                  value: debitChoisi,
+                  items: [
+                    for (final e in debits.entries) DropdownMenuItem(value: e.key, child: Text(e.value)),
+                  ],
+                  onChanged: (v) => surDebit(v ?? 0),
+                ),
+              ),
+            ]),
+            if (telephone != null && telephone > 0)
+              Text('Débit du téléphone : ${(telephone / 1000).toStringAsFixed(1)} Mbit/s',
+                  style: theme.textTheme.bodySmall),
+            const SizedBox(height: 8),
+            Text('Rotation', style: theme.textTheme.titleSmall),
+            const SizedBox(height: 4),
+            SegmentedButton<int>(
+              key: const Key('choix-rotation'),
+              showSelectedIcon: false,
+              segments: const [
+                ButtonSegment(value: 0, label: Text('0°')),
+                ButtonSegment(value: 90, label: Text('90°')),
+                ButtonSegment(value: 180, label: Text('180°')),
+                ButtonSegment(value: 270, label: Text('270°')),
+              ],
+              selected: {rotation},
+              onSelectionChanged: (r) => surOrientation(r.first, miroir),
+            ),
+            SwitchListTile(
+              key: const Key('miroir'),
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Miroir'),
+              subtitle: const Text('Retourne l\'image gauche-droite'),
+              value: miroir,
+              onChanged: (m) => surOrientation(rotation, m),
+            ),
+          ],
+        ),
       ),
     );
   }

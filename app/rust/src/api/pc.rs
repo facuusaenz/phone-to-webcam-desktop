@@ -1,17 +1,21 @@
 //! API exposée à l'interface Flutter. Les types d'ici sont traduits en Dart par
 //! flutter_rust_bridge (`flutter_rust_bridge_codegen generate`).
 
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use flutter_rust_bridge::frb;
 use phone_to_webcam_core::{decouverte, usb, PORT_PAR_DEFAUT};
-use ptw_moteur::{Destination, Evenement, Moteur, Reglages, Webcam};
+use ptw_moteur::{Destination, Evenement, Moteur, Orientation, Reglages, Webcam};
 
 use crate::frb_generated::StreamSink;
 
 static MOTEUR: Mutex<Option<Moteur>> = Mutex::new(None);
 static WEBCAM: Mutex<Option<Arc<Mutex<Webcam>>>> = Mutex::new(None);
+/// Débit choisi sur le PC en kbit/s (0 : celui du téléphone), gardé d'une connexion à l'autre.
+static DEBIT_KBPS: AtomicU32 = AtomicU32::new(0);
+static ORIENTATION: Mutex<Orientation> = Mutex::new(Orientation { rotation: 0, miroir: false });
 
 /// Largeur maximale de l'aperçu envoyé à Flutter (limite la copie d'images).
 const LARGEUR_APERCU: usize = 960;
@@ -115,6 +119,8 @@ pub enum GenreEvenement {
     WebcamLiberee,
     Deconnecte,
     Avertissement,
+    /// Le téléphone a appliqué le débit demandé (`debit_kbps`).
+    DebitApplique,
 }
 
 /// Événement du moteur, à plat pour rester simple côté Dart.
@@ -153,10 +159,11 @@ fn traduire(ev: Evenement) -> EvenementUi {
     use GenreEvenement as G;
     match ev {
         Evenement::Connexion { hote, port } => EvenementUi::nouveau(G::Connexion, format!("{hote}:{port}")),
-        Evenement::Connecte { appareil, systeme, camera, largeur, hauteur, ips, .. } => EvenementUi {
+        Evenement::Connecte { appareil, systeme, camera, largeur, hauteur, ips, debit } => EvenementUi {
             largeur,
             hauteur,
             ips: ips as f32,
+            debit_kbps: debit as f32 / 1000.0,
             ..EvenementUi::nouveau(G::Connecte, format!("{appareil} ({systeme}), caméra {camera}"))
         },
         Evenement::Statistiques { largeur, hauteur, ips, debit_kbps, latence_ms, sautees } => EvenementUi {
@@ -177,6 +184,10 @@ fn traduire(ev: Evenement) -> EvenementUi {
         Evenement::WebcamUtilisee(false) => EvenementUi::nouveau(G::WebcamLiberee, String::new()),
         Evenement::Deconnecte { raison } => EvenementUi::nouveau(G::Deconnecte, raison),
         Evenement::Avertissement(a) => EvenementUi::nouveau(G::Avertissement, a),
+        Evenement::DebitApplique(d) => EvenementUi {
+            debit_kbps: d as f32 / 1000.0,
+            ..EvenementUi::nouveau(G::DebitApplique, String::new())
+        },
     }
 }
 
@@ -190,7 +201,14 @@ pub fn connecter(destination: DestinationUi, evenements: StreamSink<EvenementUi>
         Destination::Ip { hote: destination.hote, port: destination.port }
     };
     let webcam = WEBCAM.lock().unwrap().clone();
-    let reglages = Reglages { enregistrer: None, apercu: true, largeur_apercu_max: LARGEUR_APERCU };
+    let debit = DEBIT_KBPS.load(Ordering::Relaxed);
+    let reglages = Reglages {
+        enregistrer: None,
+        apercu: true,
+        largeur_apercu_max: LARGEUR_APERCU,
+        debit: (debit > 0).then_some(debit * 1000),
+        orientation: *ORIENTATION.lock().unwrap(),
+    };
     let moteur = Moteur::demarrer(dest, reglages, webcam, move |ev| {
         let _ = evenements.add(traduire(ev));
     })?;
@@ -203,6 +221,28 @@ pub fn deconnecter() {
     let moteur = MOTEUR.lock().unwrap().take();
     if let Some(m) = moteur {
         m.arreter();
+    }
+}
+
+/// Demande au téléphone un débit en kbit/s, appliqué tout de suite et aux connexions
+/// suivantes. 0 : garder le débit choisi sur le téléphone (à la prochaine connexion).
+pub fn changer_debit(kbps: u32) {
+    DEBIT_KBPS.store(kbps, Ordering::Relaxed);
+    if kbps == 0 {
+        return;
+    }
+    if let Some(m) = MOTEUR.lock().unwrap().as_ref() {
+        m.changer_debit(kbps * 1000);
+    }
+}
+
+/// Rotation (0, 90, 180, 270 degrés, sens horaire) et miroir de l'image, appliqués
+/// à la webcam et à l'aperçu dès l'image suivante.
+pub fn orienter(rotation: u16, miroir: bool) {
+    let o = Orientation::nouvelle(rotation, miroir);
+    *ORIENTATION.lock().unwrap() = o;
+    if let Some(m) = MOTEUR.lock().unwrap().as_ref() {
+        m.orienter(o);
     }
 }
 

@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -639536882;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 769137077;
 
 // Section: executor
 
@@ -74,6 +74,41 @@ fn wire__crate__api__pc__apercu_impl(
                 let output_ok = Ok::<_, ()>(crate::api::pc::apercu(api_numero_connu))?;
                 std::result::Result::Ok(output_ok)
             })())
+        },
+    )
+}
+fn wire__crate__api__pc__changer_debit_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "changer_debit",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_kbps = <u32>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let output_ok = Ok::<_, ()>({
+                        crate::api::pc::changer_debit(api_kbps);
+                    })?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
         },
     )
 }
@@ -244,6 +279,42 @@ fn wire__crate__api__pc__init_app_impl(
                 transform_result_sse::<_, ()>((move || {
                     let output_ok = Ok::<_, ()>({
                         crate::api::pc::init_app();
+                    })?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__pc__orienter_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "orienter",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_rotation = <u16>::sse_decode(&mut deserializer);
+            let api_miroir = <bool>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let output_ok = Ok::<_, ()>({
+                        crate::api::pc::orienter(api_rotation, api_miroir);
                     })?;
                     std::result::Result::Ok(output_ok)
                 })())
@@ -439,6 +510,7 @@ impl SseDecode for crate::api::pc::GenreEvenement {
             5 => crate::api::pc::GenreEvenement::WebcamLiberee,
             6 => crate::api::pc::GenreEvenement::Deconnecte,
             7 => crate::api::pc::GenreEvenement::Avertissement,
+            8 => crate::api::pc::GenreEvenement::DebitApplique,
             _ => unreachable!("Invalid variant for GenreEvenement: {}", inner),
         };
     }
@@ -606,12 +678,14 @@ fn pde_ffi_dispatcher_primary_impl(
 ) {
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
-        2 => wire__crate__api__pc__chercher_telephones_impl(port, ptr, rust_vec_len, data_len),
-        3 => wire__crate__api__pc__connecter_impl(port, ptr, rust_vec_len, data_len),
-        4 => wire__crate__api__pc__deconnecter_impl(port, ptr, rust_vec_len, data_len),
-        5 => wire__crate__api__pc__demarrer_webcam_impl(port, ptr, rust_vec_len, data_len),
-        6 => wire__crate__api__pc__init_app_impl(port, ptr, rust_vec_len, data_len),
-        8 => wire__crate__api__pc__telephones_usb_impl(port, ptr, rust_vec_len, data_len),
+        2 => wire__crate__api__pc__changer_debit_impl(port, ptr, rust_vec_len, data_len),
+        3 => wire__crate__api__pc__chercher_telephones_impl(port, ptr, rust_vec_len, data_len),
+        4 => wire__crate__api__pc__connecter_impl(port, ptr, rust_vec_len, data_len),
+        5 => wire__crate__api__pc__deconnecter_impl(port, ptr, rust_vec_len, data_len),
+        6 => wire__crate__api__pc__demarrer_webcam_impl(port, ptr, rust_vec_len, data_len),
+        7 => wire__crate__api__pc__init_app_impl(port, ptr, rust_vec_len, data_len),
+        8 => wire__crate__api__pc__orienter_impl(port, ptr, rust_vec_len, data_len),
+        10 => wire__crate__api__pc__telephones_usb_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -625,7 +699,7 @@ fn pde_ffi_dispatcher_sync_impl(
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
         1 => wire__crate__api__pc__apercu_impl(ptr, rust_vec_len, data_len),
-        7 => wire__crate__api__pc__port_par_defaut_impl(ptr, rust_vec_len, data_len),
+        9 => wire__crate__api__pc__port_par_defaut_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -723,6 +797,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::pc::GenreEvenement {
             Self::WebcamLiberee => 5.into_dart(),
             Self::Deconnecte => 6.into_dart(),
             Self::Avertissement => 7.into_dart(),
+            Self::DebitApplique => 8.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -896,6 +971,7 @@ impl SseEncode for crate::api::pc::GenreEvenement {
                 crate::api::pc::GenreEvenement::WebcamLiberee => 5,
                 crate::api::pc::GenreEvenement::Deconnecte => 6,
                 crate::api::pc::GenreEvenement::Avertissement => 7,
+                crate::api::pc::GenreEvenement::DebitApplique => 8,
                 _ => {
                     unimplemented!("");
                 }
