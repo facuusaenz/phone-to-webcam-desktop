@@ -18,7 +18,7 @@ Application PC de Phone to Webcam : elle reçoit la vidéo de la caméra du tél
 | `camera-virtuelle/` | `ptw_camera.dll` : webcam virtuelle Windows 11 (source Media Foundation) |
 | `image-partagee/` | Mémoire partagée entre le récepteur et la webcam virtuelle           |
 | `faux-telephone/` | Simule le téléphone avec une mire animée, pour tester sans téléphone |
-| `scripts/`        | Installation et désinstallation de la webcam virtuelle               |
+| `scripts/`        | Installation et désinstallation de la webcam virtuelle (Windows, Linux) |
 | `docs/`           | [Protocole](docs/protocole.md), [webcam virtuelle](docs/webcam-virtuelle.md) |
 
 ## Compiler
@@ -125,6 +125,21 @@ OBS ou l'application Caméra. Sans image du téléphone, elle affiche une silhou
 
 En cas de souci, voir [docs/webcam-virtuelle.md](docs/webcam-virtuelle.md#dépannage).
 
+## Webcam virtuelle (Linux)
+
+Sous Linux, la webcam passe par le module noyau **v4l2loopback**. Installation, une fois :
+
+```sh
+sudo sh scripts/installer-webcam-linux.sh
+```
+
+Le script installe le paquet de la distribution (Debian/Ubuntu, Fedora avec RPM Fusion,
+Arch, openSUSE) et crée `/dev/video10` nommé « Phone to Webcam », recréé à chaque démarrage.
+Ensuite l'application PC (ou `ptw-recepteur`) y envoie les images en 1280x720 ; Zoom, Teams,
+Chrome, Firefox, OBS la voient dès que la vidéo arrive. Pour l'enlever :
+`sudo sh scripts/desinstaller-webcam-linux.sh`. La variable `PTW_V4L2=/dev/videoN` force un
+autre périphérique.
+
 ### Si l'image est lente ou saccadée
 
 - Lance toujours le récepteur compilé en `--release` (`cargo run --release -p ptw-recepteur -- ...`).
@@ -144,4 +159,4 @@ cargo run --release -p ptw-recepteur -- --ip 127.0.0.1
 ## Suite prévue
 
 1. Décodage matériel (Media Foundation) à la place d'OpenH264.
-2. Webcam virtuelle sous Windows 10 (filtre DirectShow), macOS et Linux.
+2. Webcam virtuelle sous Windows 10 (filtre DirectShow) et macOS.

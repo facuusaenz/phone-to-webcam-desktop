@@ -602,6 +602,7 @@ name = "ptw_moteur"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "libc",
  "openh264",
  "phone_to_webcam_core",
  "ptw_image_partagee",

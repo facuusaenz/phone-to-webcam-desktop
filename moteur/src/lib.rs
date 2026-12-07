@@ -5,8 +5,11 @@
 //! reconnexion automatique, décodage H.264, envoi à la webcam virtuelle et préparation
 //! d'une image d'aperçu. L'interface reçoit des [`Evenement`] et lit l'aperçu quand elle veut.
 
+pub mod cadrage;
 pub mod orientation;
 pub mod webcam;
+#[cfg(target_os = "linux")]
+mod webcam_linux;
 
 use std::collections::VecDeque;
 use std::fs::File;

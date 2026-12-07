@@ -1,23 +1,27 @@
-//! Webcam virtuelle Windows : le moteur la crée et y envoie les images décodées.
+//! Webcam virtuelle : le moteur la crée et y envoie les images décodées.
+//! Sous Linux, voir `webcam_linux.rs` (v4l2loopback). Ci-dessous, Windows 11 :
 //!
 //! La webcam elle-même est la DLL `ptw_camera.dll` (crate `camera-virtuelle`), qui doit être
 //! installée une fois en administrateur (voir le README). Ici, on demande à Windows de créer
 //! la webcam « Phone to Webcam » pour la durée du récepteur, puis on écrit chaque image dans
 //! la mémoire partagée que la DLL lit.
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 use openh264::formats::YUVSource;
 
 #[cfg(windows)]
 pub use windows_impl::Webcam;
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+pub use crate::webcam_linux::Webcam;
+
+#[cfg(not(any(windows, target_os = "linux")))]
 pub struct Webcam;
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 impl Webcam {
     pub fn demarrer() -> anyhow::Result<Self> {
-        anyhow::bail!("la webcam virtuelle n'existe pour l'instant que sous Windows 11")
+        anyhow::bail!("la webcam virtuelle n'existe pas encore sur ce système (Windows 11 et Linux seulement)")
     }
 
     pub fn envoyer(&mut self, _image: &impl YUVSource) {}
