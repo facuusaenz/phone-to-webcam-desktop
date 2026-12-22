@@ -1,15 +1,20 @@
 import 'dart:async';
 import 'dart:ui' as ui;
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../preferences.dart';
 import '../service.dart';
+import 'panneau.dart';
+import 'scene.dart';
 
-/// Écran unique de l'application PC : choix du téléphone à gauche, aperçu à droite.
+/// Écran unique de l'application PC : téléphone et réglages à gauche, vidéo à droite.
 class EcranPrincipal extends StatefulWidget {
-  const EcranPrincipal({super.key, required this.service});
+  const EcranPrincipal({super.key, required this.service, this.preferences});
 
   final ServicePc service;
+  final Preferences? preferences;
 
   @override
   State<EcranPrincipal> createState() => _EcranPrincipalState();
@@ -21,6 +26,7 @@ enum _Mode { wifi, usb }
 
 class _EcranPrincipalState extends State<EcranPrincipal> {
   ServicePc get _service => widget.service;
+  late final Preferences _preferences = widget.preferences ?? Preferences();
 
   EtatWebcam? _webcam;
   bool _webcamUtilisee = false;
@@ -34,8 +40,8 @@ class _EcranPrincipalState extends State<EcranPrincipal> {
   String? _erreurUsb;
   Timer? _minuteurUsb;
 
-  final _ip = TextEditingController();
-  late final _port = TextEditingController(text: '${_service.portParDefaut}');
+  late final _ip = TextEditingController(text: _preferences.ip);
+  late final _port = TextEditingController(text: '${_preferences.port ?? _service.portParDefaut}');
 
   _Etat _etat = _Etat.deconnecte;
   String _cible = '';
@@ -45,12 +51,15 @@ class _EcranPrincipalState extends State<EcranPrincipal> {
   int? _batterie;
 
   /// Débit choisi sur le PC en kbit/s, 0 = celui du téléphone.
-  int _debitChoisi = 0;
+  late int _debitChoisi = _preferences.debitKbps;
 
   /// Débit annoncé ou appliqué par le téléphone.
   int? _debitTelephone;
-  int _rotation = 0;
-  bool _miroir = false;
+  late int _rotation = _preferences.rotation;
+  late bool _miroir = _preferences.miroir;
+
+  /// Panneau de gauche masqué : la vidéo prend toute la fenêtre.
+  bool _videoSeule = false;
 
   /// Caméra du téléphone : "arriere", "avant", ou vide si inconnue.
   String _camera = '';
@@ -60,7 +69,10 @@ class _EcranPrincipalState extends State<EcranPrincipal> {
 
   Timer? _minuteurApercu;
   BigInt _numeroApercu = BigInt.zero;
-  ui.Image? _image;
+  bool _decodageApercu = false;
+
+  /// Hors de setState : seule la vidéo est redessinée à chaque image, pas tout l'écran.
+  final _image = ValueNotifier<ui.Image?>(null);
 
   @override
   void initState() {
@@ -68,6 +80,9 @@ class _EcranPrincipalState extends State<EcranPrincipal> {
     _service.demarrerWebcam().then((w) {
       if (mounted) setState(() => _webcam = w);
     });
+    if (_debitChoisi > 0) _service.changerDebit(_debitChoisi);
+    if (_rotation != 0 || _miroir) _service.orienter(_rotation, _miroir);
+    if (_preferences.usb ?? false) _mode = _Mode.usb;
     _chercherWifi();
     _chercherUsb();
     // Les téléphones branchés apparaissent seuls : adb est interrogé toutes les 2 s.
@@ -83,7 +98,8 @@ class _EcranPrincipalState extends State<EcranPrincipal> {
     _minuteurUsb?.cancel();
     _abonnement?.cancel();
     _service.deconnecter();
-    _image?.dispose();
+    _image.value?.dispose();
+    _image.dispose();
     _ip.dispose();
     _port.dispose();
     super.dispose();
@@ -135,7 +151,13 @@ class _EcranPrincipalState extends State<EcranPrincipal> {
       _message = null;
       _stats = null;
       _batterie = null;
+      _controles = null;
+      _camera = '';
+      // Le moteur recommence à compter ses images à chaque connexion.
+      _numeroApercu = BigInt.zero;
     });
+    _preferences.usb = destination.usb;
+    _preferences.enregistrer();
     _abonnement = _service
         .connecter(destination)
         .listen(
@@ -150,6 +172,9 @@ class _EcranPrincipalState extends State<EcranPrincipal> {
     final hote = _ip.text.trim();
     final port = int.tryParse(_port.text.trim()) ?? _service.portParDefaut;
     if (hote.isEmpty) return;
+    _preferences
+      ..ip = hote
+      ..port = port;
     _connecter(DestinationUi(usb: false, hote: hote, port: port), '$hote:$port');
   }
 
@@ -157,13 +182,40 @@ class _EcranPrincipalState extends State<EcranPrincipal> {
     unawaited(_abonnement?.cancel());
     _abonnement = null;
     await _service.deconnecter();
+    if (!mounted) return;
     setState(() {
       _etat = _Etat.deconnecte;
       _message = null;
       _stats = null;
-      _image?.dispose();
-      _image = null;
+      _webcamUtilisee = false;
+      _videoSeule = false;
     });
+    _montrerImage(null);
+  }
+
+  void _montrerImage(ui.Image? image) {
+    final ancienne = _image.value;
+    _image.value = image;
+    ancienne?.dispose();
+  }
+
+  void _changerCamera() {
+    final autre = _camera == 'avant' ? 'arriere' : 'avant';
+    // Affiché tout de suite ; le téléphone confirme quand l'autre caméra tourne.
+    setState(() => _camera = autre);
+    _service.changerCamera(autre);
+  }
+
+  void _orienter(int rotation, bool miroir) {
+    setState(() {
+      _rotation = rotation;
+      _miroir = miroir;
+    });
+    _service.orienter(rotation, miroir);
+    _preferences
+      ..rotation = rotation
+      ..miroir = miroir
+      ..enregistrer();
   }
 
   void _surEvenement(EvenementUi e) {
@@ -195,6 +247,7 @@ class _EcranPrincipalState extends State<EcranPrincipal> {
         case GenreEvenement.deconnecte:
           _etat = _Etat.connexion;
           _message = e.texte;
+          _webcamUtilisee = false;
         case GenreEvenement.avertissement:
           _message = e.texte;
       }
@@ -202,510 +255,318 @@ class _EcranPrincipalState extends State<EcranPrincipal> {
   }
 
   void _lireApercu() {
-    if (_etat == _Etat.deconnecte) return;
+    if (_etat == _Etat.deconnecte || _decodageApercu) return;
     final img = _service.apercu(_numeroApercu);
     if (img == null) return;
     _numeroApercu = img.numero;
+    _decodageApercu = true;
     ui.decodeImageFromPixels(img.rgba, img.largeur, img.hauteur, ui.PixelFormat.rgba8888, (image) {
-      if (!mounted) {
+      _decodageApercu = false;
+      if (!mounted || _etat == _Etat.deconnecte) {
         image.dispose();
         return;
       }
-      setState(() {
-        _image?.dispose();
-        _image = image;
-      });
+      _montrerImage(image);
     });
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      body: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          SizedBox(width: 360, child: _panneau(context)),
-          const VerticalDivider(width: 1),
-          Expanded(child: _apercu(context)),
-        ],
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.f11): () {
+          if (_etat != _Etat.deconnecte) setState(() => _videoSeule = !_videoSeule);
+        },
+        const SingleActivator(LogicalKeyboardKey.escape): () {
+          if (_videoSeule) setState(() => _videoSeule = false);
+        },
+      },
+      child: Focus(
+        autofocus: true,
+        child: Scaffold(
+          body: LayoutBuilder(
+            builder: (context, contraintes) {
+              final scene = _scene();
+              if (_videoSeule) return scene;
+              if (contraintes.maxWidth < 760) {
+                // Fenêtre étroite : la vidéo au-dessus des réglages.
+                return Column(
+                  children: [
+                    SizedBox(height: contraintes.maxHeight * 0.45, child: scene),
+                    Expanded(child: _panneau(context)),
+                  ],
+                );
+              }
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SizedBox(width: 340, child: _panneau(context)),
+                  Expanded(child: scene),
+                ],
+              );
+            },
+          ),
+        ),
       ),
+    );
+  }
+
+  Widget _scene() {
+    final connecte = _etat == _Etat.connecte;
+    final cameraConnue = _camera == 'arriere' || _camera == 'avant';
+    final controles = _controles;
+    return Scene(
+      image: _image,
+      titre: _appareil,
+      connecte: connecte,
+      stats: _stats,
+      attente: switch (_etat) {
+        _Etat.deconnecte => GuideConnexion(usb: _mode == _Mode.usb),
+        _Etat.connexion => MessageScene(titre: 'Connexion à $_cible', detail: _message),
+        _Etat.connecte => null,
+      },
+      commandes: _etat == _Etat.deconnecte
+          ? const []
+          : [
+              if (connecte && cameraConnue)
+                CommandeScene(
+                  key: const Key('changer-camera'),
+                  icone: Icons.cameraswitch_outlined,
+                  libelle: _camera == 'avant' ? 'Caméra avant' : 'Caméra arrière',
+                  aide: _camera == 'avant' ? 'Passer à la caméra arrière' : 'Passer à la caméra avant',
+                  surAppui: _changerCamera,
+                ),
+              CommandeScene(
+                key: const Key('rotation'),
+                icone: Icons.rotate_90_degrees_cw_outlined,
+                libelle: 'Rotation $_rotation°',
+                aide: 'Tourner l\'image d\'un quart de tour',
+                actif: _rotation != 0,
+                surAppui: () => _orienter((_rotation + 90) % 360, _miroir),
+              ),
+              CommandeScene(
+                key: const Key('miroir'),
+                icone: Icons.flip,
+                libelle: 'Miroir',
+                aide: 'Retourner l\'image gauche-droite',
+                actif: _miroir,
+                surAppui: () => _orienter(_rotation, !_miroir),
+              ),
+              if (connecte && controles != null && controles.lampeDisponible)
+                CommandeScene(
+                  key: const Key('lampe'),
+                  icone: controles.lampe ? Icons.flashlight_on : Icons.flashlight_off,
+                  libelle: 'Lampe',
+                  actif: controles.lampe,
+                  surAppui: () => _service.controlerCamera(lampe: !controles.lampe),
+                ),
+              CommandeScene(
+                key: const Key('video-seule'),
+                icone: _videoSeule ? Icons.fullscreen_exit : Icons.fullscreen,
+                libelle: _videoSeule ? 'Afficher les réglages' : 'Vidéo seule',
+                aide: 'F11',
+                surAppui: () => setState(() => _videoSeule = !_videoSeule),
+              ),
+            ],
     );
   }
 
   Widget _panneau(BuildContext context) {
-    final theme = Theme.of(context);
-    return ListView(
-      padding: const EdgeInsets.all(16),
+    final controles = _controles;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text('Phone to Webcam', style: theme.textTheme.headlineSmall),
-        const SizedBox(height: 12),
-        _CarteWebcam(etat: _webcam, utilisee: _webcamUtilisee),
-        const SizedBox(height: 12),
-        _CarteReglages(
-          debitChoisi: _debitChoisi,
-          debitTelephone: _etat == _Etat.connecte ? _debitTelephone : null,
-          rotation: _rotation,
-          miroir: _miroir,
-          surDebit: (kbps) {
-            setState(() => _debitChoisi = kbps);
-            _service.changerDebit(kbps);
-          },
-          surOrientation: (rotation, miroir) {
-            setState(() {
-              _rotation = rotation;
-              _miroir = miroir;
-            });
-            _service.orienter(rotation, miroir);
-          },
-        ),
-        const SizedBox(height: 12),
-        if (_etat != _Etat.deconnecte) _carteConnexion(context) else ..._choixTelephone(context),
-        if (_etat == _Etat.connecte && _controles != null) ...[
-          const SizedBox(height: 12),
-          _CarteCamera(
-            // Nouvelle carte (valeurs locales remises à zéro) à chaque changement de caméra.
-            key: ValueKey('camera-$_camera'),
-            controles: _controles!,
-            surControle: ({zoom, lampe, exposition, miseAuPointAuto}) => _service.controlerCamera(
-              zoom: zoom,
-              lampe: lampe,
-              exposition: exposition,
-              miseAuPointAuto: miseAuPointAuto,
-            ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Phone to Webcam',
+                style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 12),
+              EtatWebcamLigne(etat: _webcam, utilisee: _webcamUtilisee),
+            ],
           ),
-        ],
+        ),
+        const Divider(),
+        Expanded(
+          child: ListView(
+            children: [
+              if (_etat == _Etat.deconnecte) _choixTelephone(context) else _telephone(context),
+              if (_etat == _Etat.connecte && controles != null) ...[
+                const Divider(),
+                Section(
+                  titre: 'Caméra du téléphone',
+                  enfants: [
+                    ReglagesCamera(
+                      // Valeurs locales remises à zéro à chaque changement de caméra.
+                      key: ValueKey('camera-$_camera'),
+                      controles: controles,
+                      surControle: ({zoom, exposition, miseAuPointAuto}) => _service.controlerCamera(
+                        zoom: zoom,
+                        exposition: exposition,
+                        miseAuPointAuto: miseAuPointAuto,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+              const Divider(),
+              Section(
+                titre: 'Qualité',
+                enfants: [
+                  ChoixQualite(
+                    debitChoisi: _debitChoisi,
+                    debitTelephone: _etat == _Etat.connecte ? _debitTelephone : null,
+                    surDebit: (kbps) {
+                      setState(() => _debitChoisi = kbps);
+                      _service.changerDebit(kbps);
+                      _preferences
+                        ..debitKbps = kbps
+                        ..enregistrer();
+                    },
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
       ],
     );
   }
 
-  List<Widget> _choixTelephone(BuildContext context) {
-    final theme = Theme.of(context);
-    return [
-      SegmentedButton<_Mode>(
-        key: const Key('choix-mode'),
-        segments: const [
-          ButtonSegment(value: _Mode.wifi, icon: Icon(Icons.wifi), label: Text('Wi-Fi')),
-          ButtonSegment(value: _Mode.usb, icon: Icon(Icons.usb), label: Text('USB')),
+  /// Téléphone en cours : nom, batterie, dernier problème, bouton pour se déconnecter.
+  Widget _telephone(BuildContext context) {
+    final couleurs = Theme.of(context).colorScheme;
+    final connecte = _etat == _Etat.connecte;
+    return Section(
+      titre: connecte ? 'Connecté' : 'Connexion en cours',
+      enfants: [
+        Text(connecte ? _appareil : _cible),
+        if (_batterie != null) ...[
+          const SizedBox(height: 4),
+          Text('Batterie : $_batterie %', style: TextStyle(color: couleurs.onSurfaceVariant)),
         ],
-        selected: {_mode},
-        onSelectionChanged: (m) => setState(() {
-          _mode = m.first;
-          _modeChoisi = true;
-        }),
-      ),
-      const SizedBox(height: 8),
-      if (_mode == _Mode.wifi) ..._choixWifi(theme) else ..._choixUsb(theme),
-    ];
+        // Pendant la connexion, le message est déjà au centre de la vidéo.
+        if (connecte && _message != null) ...[
+          const SizedBox(height: 8),
+          Text(_message!, style: TextStyle(color: couleurs.error)),
+        ],
+        const SizedBox(height: 12),
+        OutlinedButton(
+          key: const Key('bouton-deconnecter'),
+          onPressed: _deconnecter,
+          child: Text(connecte ? 'Déconnecter' : 'Annuler'),
+        ),
+      ],
+    );
   }
 
-  List<Widget> _choixUsb(ThemeData theme) {
-    return [
-      _Titre(
-        'Téléphones branchés',
-        action: _rechercheUsb
-            ? const _Sablier()
-            : IconButton(tooltip: 'Actualiser', icon: const Icon(Icons.refresh), onPressed: _chercherUsb),
+  Widget _choixTelephone(BuildContext context) {
+    final usb = _mode == _Mode.usb;
+    return Section(
+      titre: 'Téléphone',
+      action: BoutonActualiser(
+        enCours: usb ? _rechercheUsb : _rechercheWifi,
+        surAppui: usb ? _chercherUsb : _chercherWifi,
       ),
-      if (_erreurUsb != null) Text(_erreurUsb!, style: TextStyle(color: theme.colorScheme.error)),
-      if (_erreurUsb == null && _usb.isEmpty)
-        Text(
-          'Aucun téléphone branché.\n'
-          '1. Active les options pour les développeurs puis le débogage USB sur le téléphone.\n'
-          '2. Branche le câble et accepte « Autoriser le débogage USB ».\n'
-          '3. Appuie sur Démarrer dans l\'application du téléphone.',
-          style: theme.textTheme.bodySmall,
+      enfants: [
+        SegmentedButton<_Mode>(
+          key: const Key('choix-mode'),
+          showSelectedIcon: false,
+          segments: const [
+            ButtonSegment(value: _Mode.wifi, icon: Icon(Icons.wifi), label: Text('Wi-Fi')),
+            ButtonSegment(value: _Mode.usb, icon: Icon(Icons.usb), label: Text('USB')),
+          ],
+          selected: {_mode},
+          onSelectionChanged: (m) => setState(() {
+            _mode = m.first;
+            _modeChoisi = true;
+          }),
         ),
+        const SizedBox(height: 12),
+        if (usb) ..._choixUsb(context) else ..._choixWifi(context),
+      ],
+    );
+  }
+
+  List<Widget> _choixUsb(BuildContext context) {
+    final theme = Theme.of(context);
+    return [
+      if (_erreurUsb != null)
+        Text(_erreurUsb!, style: TextStyle(color: theme.colorScheme.error))
+      else if (_usb.isEmpty)
+        Text('Aucun téléphone branché. Il apparaîtra ici tout seul.', style: theme.textTheme.bodySmall),
       for (final t in _usb)
-        ListTile(
-          contentPadding: EdgeInsets.zero,
-          leading: Icon(Icons.usb, color: t.etat == EtatUsbUi.pret ? theme.colorScheme.primary : null),
-          title: Text(t.nom),
-          subtitle: Text(switch (t.etat) {
+        LigneTelephone(
+          icone: Icons.usb,
+          nom: t.nom,
+          detail: switch (t.etat) {
             EtatUsbUi.pret => t.serie,
             EtatUsbUi.nonAutorise => 'Accepte « Autoriser le débogage USB » sur le téléphone',
             EtatUsbUi.indisponible => 'Injoignable : débranche et rebranche le câble',
-          }),
-          enabled: t.etat == EtatUsbUi.pret,
-          onTap: () => _connecter(
-            DestinationUi(usb: true, hote: '127.0.0.1', serie: t.serie, port: _service.portParDefaut),
-            '${t.nom} (USB)',
-          ),
+          },
+          surAppui: t.etat != EtatUsbUi.pret
+              ? null
+              : () => _connecter(
+                  DestinationUi(usb: true, hote: '127.0.0.1', serie: t.serie, port: _service.portParDefaut),
+                  '${t.nom} (USB)',
+                ),
         ),
     ];
   }
 
-  List<Widget> _choixWifi(ThemeData theme) {
+  List<Widget> _choixWifi(BuildContext context) {
+    final theme = Theme.of(context);
     return [
-      _Titre(
-        'Sur le réseau',
-        action: _rechercheWifi
-            ? const _Sablier()
-            : IconButton(tooltip: 'Rechercher', icon: const Icon(Icons.refresh), onPressed: _chercherWifi),
-      ),
-      if (_wifi.isEmpty && !_rechercheWifi)
+      if (_wifi.isEmpty)
         Text(
-          'Aucun téléphone trouvé. Appuie sur Démarrer dans l\'application mobile, '
-          'puis relance la recherche.',
+          _rechercheWifi ? 'Recherche sur le réseau...' : 'Aucun téléphone trouvé sur ce réseau.',
           style: theme.textTheme.bodySmall,
         ),
       for (final t in _wifi)
-        ListTile(
-          contentPadding: EdgeInsets.zero,
-          leading: const Icon(Icons.wifi),
-          title: Text(t.nom),
-          subtitle: Text('${t.adresse}:${t.port}'),
-          onTap: () => _connecter(DestinationUi(usb: false, hote: t.adresse, port: t.port), t.nom),
+        LigneTelephone(
+          icone: Icons.wifi,
+          nom: t.nom,
+          detail: '${t.adresse}:${t.port}',
+          surAppui: () => _connecter(DestinationUi(usb: false, hote: t.adresse, port: t.port), t.nom),
         ),
-      const SizedBox(height: 8),
-      const _Titre('Adresse IP'),
+      const SizedBox(height: 16),
       Row(
         children: [
           Expanded(
             child: TextField(
               key: const Key('champ-ip'),
               controller: _ip,
-              decoration: const InputDecoration(hintText: '192.168.1.42', isDense: true),
+              decoration: const InputDecoration(labelText: 'Adresse IP', hintText: '192.168.1.42'),
               onSubmitted: (_) => _connecterIp(),
             ),
           ),
           const SizedBox(width: 8),
           SizedBox(
-            width: 72,
+            width: 84,
             child: TextField(
               controller: _port,
-              decoration: const InputDecoration(labelText: 'Port', isDense: true),
+              keyboardType: TextInputType.number,
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+              decoration: const InputDecoration(labelText: 'Port'),
+              onSubmitted: (_) => _connecterIp(),
             ),
           ),
         ],
       ),
-      const SizedBox(height: 8),
-      FilledButton(key: const Key('bouton-connecter'), onPressed: _connecterIp, child: const Text('Se connecter')),
+      const SizedBox(height: 12),
+      // Actif seulement avec une adresse : un appui ne reste jamais sans effet.
+      ValueListenableBuilder(
+        valueListenable: _ip,
+        builder: (context, valeur, _) => FilledButton(
+          key: const Key('bouton-connecter'),
+          onPressed: valeur.text.trim().isEmpty ? null : _connecterIp,
+          child: const Text('Se connecter'),
+        ),
+      ),
     ];
   }
-
-  Widget _carteConnexion(BuildContext context) {
-    final theme = Theme.of(context);
-    final s = _stats;
-    final connecte = _etat == _Etat.connecte;
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(connecte ? Icons.videocam : Icons.sync, color: connecte ? Colors.green : null),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(connecte ? 'Connecté' : 'Connexion à $_cible...', style: theme.textTheme.titleMedium),
-                ),
-              ],
-            ),
-            if (connecte) ...[
-              const SizedBox(height: 8),
-              Text(_appareil),
-              if (_camera == 'arriere' || _camera == 'avant') ...[
-                const SizedBox(height: 8),
-                SegmentedButton<String>(
-                  key: const Key('choix-camera'),
-                  segments: const [
-                    ButtonSegment(value: 'arriere', icon: Icon(Icons.camera_rear), label: Text('Arrière')),
-                    ButtonSegment(value: 'avant', icon: Icon(Icons.camera_front), label: Text('Avant')),
-                  ],
-                  selected: {_camera},
-                  onSelectionChanged: (c) {
-                    // Affiché tout de suite ; le téléphone confirme quand l'autre caméra tourne.
-                    setState(() => _camera = c.first);
-                    _service.changerCamera(c.first);
-                  },
-                ),
-              ],
-            ],
-            if (s != null && connecte) ...[
-              const SizedBox(height: 8),
-              Text(
-                '${s.largeur}x${s.hauteur} · ${s.ips.toStringAsFixed(0)} i/s · '
-                '${s.debitKbps.toStringAsFixed(0)} kbit/s',
-              ),
-              Text('Latence réseau : ${s.latenceMs != null ? '~${s.latenceMs} ms' : '?'}'),
-              if (s.sautees > 0) Text('${s.sautees} images sautées (réseau lent)'),
-            ],
-            if (_batterie != null) Text('Batterie du téléphone : $_batterie %'),
-            if (_message != null) ...[
-              const SizedBox(height: 8),
-              Text(_message!, style: TextStyle(color: theme.colorScheme.error)),
-            ],
-            const SizedBox(height: 12),
-            OutlinedButton.icon(
-              key: const Key('bouton-deconnecter'),
-              onPressed: _deconnecter,
-              icon: const Icon(Icons.link_off),
-              label: const Text('Déconnecter'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _apercu(BuildContext context) {
-    final image = _image;
-    return ColoredBox(
-      color: Colors.black,
-      child: Center(
-        child: image != null
-            ? RawImage(image: image, fit: BoxFit.contain)
-            : Text(
-                _etat == _Etat.deconnecte ? 'Choisis un téléphone à gauche' : 'En attente de la vidéo...',
-                style: const TextStyle(color: Colors.white70),
-              ),
-      ),
-    );
-  }
-}
-
-class _CarteWebcam extends StatelessWidget {
-  const _CarteWebcam({required this.etat, required this.utilisee});
-
-  final EtatWebcam? etat;
-  final bool utilisee;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final e = etat;
-    final (icone, titre, detail) = switch (e) {
-      null => (Icons.hourglass_empty, 'Webcam virtuelle', 'Préparation...'),
-      EtatWebcam(disponible: true) => (
-        Icons.videocam,
-        'Webcam « Phone to Webcam » prête',
-        utilisee ? 'Utilisée par une application' : 'Choisis-la dans Zoom, Teams, Discord, OBS...',
-      ),
-      EtatWebcam(:final message) => (Icons.videocam_off, 'Webcam virtuelle indisponible', message),
-    };
-    return Card(
-      child: ListTile(
-        leading: Icon(icone, color: e?.disponible == true ? theme.colorScheme.primary : null),
-        title: Text(titre),
-        subtitle: Text(detail),
-      ),
-    );
-  }
-}
-
-/// Qualité (débit) et orientation de l'image, modifiables à tout moment.
-typedef _SurControle = void Function({double? zoom, bool? lampe, int? exposition, bool? miseAuPointAuto});
-
-/// Zoom, lampe, exposition et mise au point de la caméra du téléphone.
-class _CarteCamera extends StatefulWidget {
-  const _CarteCamera({super.key, required this.controles, required this.surControle});
-
-  final ControlesUi controles;
-  final _SurControle surControle;
-
-  @override
-  State<_CarteCamera> createState() => _CarteCameraState();
-}
-
-class _CarteCameraState extends State<_CarteCamera> {
-  // Valeurs pendant qu'on fait glisser un curseur (null : celles du téléphone).
-  double? _zoom;
-  double? _exposition;
-
-  @override
-  void didUpdateWidget(_CarteCamera ancien) {
-    super.didUpdateWidget(ancien);
-    // Le téléphone a confirmé : on reprend ses valeurs (bornées par lui).
-    _zoom = null;
-    _exposition = null;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final c = widget.controles;
-    final zoom = (_zoom ?? c.zoom).clamp(1.0, c.zoomMax);
-    final exposition = (_exposition ?? c.exposition.toDouble())
-        .clamp(c.expositionMin.toDouble(), c.expositionMax.toDouble());
-    final ev = exposition * c.expositionPas;
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('Caméra du téléphone', style: theme.textTheme.titleSmall),
-            if (c.zoomMax > 1.0)
-              Row(children: [
-                const SizedBox(width: 92, child: Text('Zoom')),
-                Expanded(
-                  child: Slider(
-                    key: const Key('zoom'),
-                    min: 1,
-                    max: c.zoomMax,
-                    value: zoom,
-                    label: 'x${zoom.toStringAsFixed(1)}',
-                    divisions: ((c.zoomMax - 1) * 10).round().clamp(1, 1000),
-                    onChanged: (v) => setState(() => _zoom = v),
-                    onChangeEnd: (v) => widget.surControle(zoom: v),
-                  ),
-                ),
-                SizedBox(width: 44, child: Text('x${zoom.toStringAsFixed(1)}')),
-              ]),
-            if (c.expositionMax > c.expositionMin)
-              Row(children: [
-                const SizedBox(width: 92, child: Text('Exposition')),
-                Expanded(
-                  child: Slider(
-                    key: const Key('exposition'),
-                    min: c.expositionMin.toDouble(),
-                    max: c.expositionMax.toDouble(),
-                    value: exposition,
-                    divisions: c.expositionMax - c.expositionMin,
-                    onChanged: (v) => setState(() => _exposition = v),
-                    onChangeEnd: (v) => widget.surControle(exposition: v.round()),
-                  ),
-                ),
-                SizedBox(width: 44, child: Text('${ev >= 0 ? '+' : ''}${ev.toStringAsFixed(1)}')),
-              ]),
-            if (c.lampeDisponible)
-              SwitchListTile(
-                key: const Key('lampe'),
-                contentPadding: EdgeInsets.zero,
-                dense: true,
-                title: const Text('Lampe'),
-                value: c.lampe,
-                onChanged: (v) => widget.surControle(lampe: v),
-              ),
-            SwitchListTile(
-              key: const Key('mise-au-point'),
-              contentPadding: EdgeInsets.zero,
-              dense: true,
-              title: const Text('Mise au point automatique'),
-              subtitle: const Text('Désactivée : la netteté reste où elle est'),
-              value: c.miseAuPointAuto,
-              onChanged: (v) => widget.surControle(miseAuPointAuto: v),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _CarteReglages extends StatelessWidget {
-  const _CarteReglages({
-    required this.debitChoisi,
-    required this.debitTelephone,
-    required this.rotation,
-    required this.miroir,
-    required this.surDebit,
-    required this.surOrientation,
-  });
-
-  final int debitChoisi;
-  final int? debitTelephone;
-  final int rotation;
-  final bool miroir;
-  final ValueChanged<int> surDebit;
-  final void Function(int rotation, bool miroir) surOrientation;
-
-  static const debits = <int, String>{
-    0: 'Choisie sur le téléphone',
-    1000: 'Wi-Fi lent (1 Mbit/s)',
-    2500: 'Économe (2,5 Mbit/s)',
-    4000: 'Normale (4 Mbit/s)',
-    8000: 'Haute (8 Mbit/s)',
-    12000: 'Très haute, USB (12 Mbit/s)',
-  };
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final telephone = debitTelephone;
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Text('Qualité', style: theme.textTheme.titleSmall),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: DropdownButton<int>(
-                    key: const Key('choix-debit'),
-                    isExpanded: true,
-                    value: debitChoisi,
-                    items: [for (final e in debits.entries) DropdownMenuItem(value: e.key, child: Text(e.value))],
-                    onChanged: (v) => surDebit(v ?? 0),
-                  ),
-                ),
-              ],
-            ),
-            if (telephone != null && telephone > 0)
-              Text(
-                'Débit du téléphone : ${(telephone / 1000).toStringAsFixed(1)} Mbit/s',
-                style: theme.textTheme.bodySmall,
-              ),
-            const SizedBox(height: 8),
-            Text('Rotation', style: theme.textTheme.titleSmall),
-            const SizedBox(height: 4),
-            SegmentedButton<int>(
-              key: const Key('choix-rotation'),
-              showSelectedIcon: false,
-              segments: const [
-                ButtonSegment(value: 0, label: Text('0°')),
-                ButtonSegment(value: 90, label: Text('90°')),
-                ButtonSegment(value: 180, label: Text('180°')),
-                ButtonSegment(value: 270, label: Text('270°')),
-              ],
-              selected: {rotation},
-              onSelectionChanged: (r) => surOrientation(r.first, miroir),
-            ),
-            SwitchListTile(
-              key: const Key('miroir'),
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Miroir'),
-              subtitle: const Text('Retourne l\'image gauche-droite'),
-              value: miroir,
-              onChanged: (m) => surOrientation(rotation, m),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _Titre extends StatelessWidget {
-  const _Titre(this.texte, {this.action});
-
-  final String texte;
-  final Widget? action;
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      height: 40,
-      child: Row(
-        children: [
-          Expanded(child: Text(texte, style: Theme.of(context).textTheme.titleSmall)),
-          ?action,
-        ],
-      ),
-    );
-  }
-}
-
-class _Sablier extends StatelessWidget {
-  const _Sablier();
-
-  @override
-  Widget build(BuildContext context) => const Padding(
-    padding: EdgeInsets.all(12),
-    child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
-  );
 }

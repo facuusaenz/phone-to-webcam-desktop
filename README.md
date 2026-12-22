@@ -57,11 +57,13 @@ plus bas) et cherche les téléphones en Wi-Fi et en USB. Choisis **Wi-Fi** ou *
 liste (l'application passe d'elle-même en USB quand un téléphone est branché), clique sur un
 téléphone, ou tape l'adresse IP affichée sur le téléphone puis « Se connecter ».
 
-La carte **Qualité / Rotation / Miroir** se règle à tout moment : le débit est envoyé au téléphone
-sans couper la vidéo, la rotation et le miroir sont appliqués par le PC à la webcam et à l'aperçu.
-Pendant la connexion, **Arrière / Avant** change la caméra du téléphone sans arrêter la diffusion
-(c'est aussi possible depuis l'application du téléphone), et la carte **Caméra du téléphone** règle
-le zoom, l'exposition, la lampe et la mise au point.
+Sous la vidéo, les commandes rapides changent de caméra sans arrêter la diffusion (c'est aussi
+possible depuis le téléphone), tournent l'image, activent le miroir et la lampe. **Vidéo seule**
+(F11, Échap pour revenir) masque les réglages. Le panneau de gauche règle le zoom, l'exposition,
+la mise au point et la **Qualité** : le débit est envoyé au téléphone sans couper la vidéo.
+La rotation et le miroir sont appliqués par le PC à la webcam et à l'aperçu.
+Mode de connexion, adresse IP, qualité, rotation et miroir sont gardés d'un lancement à l'autre
+(sous Windows, dans `%APPDATA%\Phone to Webcam\preferences.json`).
 Si la connexion tombe, l'application se reconnecte seule.
 
 Tests : `flutter test` (interface, avec un faux moteur) et `flutter test integration_test -d windows`
