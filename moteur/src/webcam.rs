@@ -117,7 +117,14 @@ mod windows_impl {
 
         /// Écrit l'image dans la mémoire partagée. La zone n'existe que lorsqu'une application
         /// utilise la webcam : tant qu'elle manque, on réessaie une fois par seconde.
+        ///
+        /// Windows garde la zone en vie tant que nous la tenons ouverte : on la relâche donc
+        /// toutes les 2 s pour savoir si la webcam l'utilise encore. Si oui, elle se rouvre aussitôt.
         pub fn envoyer(&mut self, image: &impl YUVSource) {
+            if self.memoire.is_some() && self.dernier_essai.is_none_or(|t| t.elapsed() >= Duration::from_secs(2)) {
+                self.memoire = None;
+                self.dernier_essai = None;
+            }
             if self.memoire.is_none() {
                 let maintenant = Instant::now();
                 if self.dernier_essai.is_some_and(|t| maintenant - t < Duration::from_secs(1)) {
@@ -125,9 +132,7 @@ mod windows_impl {
                 }
                 self.dernier_essai = Some(maintenant);
                 match MemoirePartagee::ouvrir() {
-                    Ok(m) => {
-                                                self.memoire = Some(m);
-                    }
+                    Ok(m) => self.memoire = Some(m),
                     Err(_) => return,
                 }
             }
