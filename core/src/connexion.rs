@@ -1,7 +1,7 @@
 //! Client TCP : se connecte au téléphone, échange les HELLO puis reçoit le flux.
 
 use std::io::{BufReader, BufWriter};
-use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+use std::net::{Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -57,6 +57,17 @@ pub struct Connexion {
     pub emetteur: Emetteur,
     pub evenements: Receiver<Evenement>,
     pub adresse: SocketAddr,
+    /// Pour couper la connexion à la fin (voir `Drop`).
+    flux: TcpStream,
+}
+
+/// Les fils de lecture et de PING ont chacun leur copie du flux : sans coupure explicite,
+/// la connexion resterait ouverte et le téléphone, qui n'accepte qu'un PC à la fois,
+/// refuserait la suivante.
+impl Drop for Connexion {
+    fn drop(&mut self) {
+        let _ = self.flux.shutdown(Shutdown::Both);
+    }
 }
 
 impl Connexion {
@@ -76,6 +87,7 @@ impl Connexion {
         let hello_pc = HelloPc { proto: VERSION_PROTOCOLE, client: nom_client.to_string() };
         emetteur.envoyer(&Message::nouveau(TypeMessage::Hello, serde_json::to_vec(&hello_pc)?))?;
 
+        let a_couper = flux.try_clone()?;
         let mut lecteur = BufReader::with_capacity(256 * 1024, flux);
         let premier = lire_message(&mut lecteur).context("pas de réponse du téléphone")?;
         if premier.type_message() != Some(TypeMessage::Hello) {
@@ -151,6 +163,33 @@ impl Connexion {
             });
         }
 
-        Ok(Self { hello, emetteur, evenements: rx, adresse })
+        Ok(Self { hello, emetteur, evenements: rx, adresse, flux: a_couper })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+
+    #[test]
+    fn abandonner_la_connexion_libere_le_telephone() {
+        let ecoute = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = ecoute.local_addr().unwrap().port();
+        let telephone = thread::spawn(move || {
+            let (mut flux, _) = ecoute.accept().unwrap();
+            flux.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            lire_message(&mut flux).unwrap();
+            let hello = HelloTelephone { proto: VERSION_PROTOCOLE, ..Default::default() };
+            ecrire_message(&mut flux, &Message::nouveau(TypeMessage::Hello, serde_json::to_vec(&hello).unwrap())).unwrap();
+            // Aucun message attendu : la lecture doit finir par une coupure, pas par un PING.
+            lire_message(&mut flux).map(|m| m.type_octet).map_err(|e| e.kind())
+        });
+        drop(Connexion::ouvrir("127.0.0.1", port, "test").unwrap());
+        let fin = telephone.join().unwrap();
+        assert!(
+            matches!(fin, Err(std::io::ErrorKind::UnexpectedEof | std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted)),
+            "connexion restée ouverte : {fin:?}"
+        );
     }
 }
