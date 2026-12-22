@@ -1,11 +1,14 @@
 //! Flux vidéo de la webcam virtuelle : fournit une image NV12 à chaque demande.
 
-use std::sync::Mutex;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::{E_POINTER};
+use windows::Win32::Foundation::{E_OUTOFMEMORY, E_POINTER};
 use windows::Win32::Media::KernelStreaming::{IKsControl, PINNAME_VIDEO_CAPTURE};
 use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
+use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
 use ptw_image_partagee::{Generateur, MemoirePartagee};
 use windows::core::{ComObject, GUID, HRESULT, IUnknown, Interface, Ref, implement};
 
@@ -18,7 +21,9 @@ pub const IMAGES_PAR_SECONDE: u32 = 30;
 #[implement(IMFMediaStream2, IMFAttributes, IKsControl)]
 pub struct Flux {
     attributs: Partage<IMFAttributes>,
-    etat: Mutex<EtatFlux>,
+    etat: Arc<Mutex<EtatFlux>>,
+    /// Vers le fil qui fournit les images. Absent une fois le flux fermé.
+    demandes: Mutex<Option<Sender<Demande>>>,
 }
 
 struct EtatFlux {
@@ -27,6 +32,8 @@ struct EtatFlux {
     descripteur: Option<Partage<IMFStreamDescriptor>>,
     allocateur: Option<Partage<IMFVideoSampleAllocatorEx>>,
     etat: MF_STREAM_STATE,
+    /// Change à chaque démarrage après un arrêt, pour écarter les demandes d'avant.
+    session: u64,
     largeur: u32,
     hauteur: u32,
     generateur: Generateur,
@@ -80,19 +87,31 @@ impl Flux {
             attributs_flux(&descripteur.cast()?, index)?;
             let file = MFCreateEventQueue()?;
 
-            Ok(ComObject::new(Flux {
-                attributs: Partage(attributs),
-                etat: Mutex::new(EtatFlux {
-                    source: Some(Partage(source)),
-                    file: Some(Partage(file)),
-                    descripteur: Some(Partage(descripteur)),
-                    allocateur: None,
-                    etat: MF_STREAM_STATE_STOPPED,
-                    largeur: RESOLUTIONS[0].0,
-                    hauteur: RESOLUTIONS[0].1,
-                    generateur: Generateur::nouveau(MemoirePartagee::creer, journal),
-                }),
-            }))
+            let etat = Arc::new(Mutex::new(EtatFlux {
+                source: Some(Partage(source)),
+                file: Some(Partage(file)),
+                descripteur: Some(Partage(descripteur)),
+                allocateur: None,
+                etat: MF_STREAM_STATE_STOPPED,
+                session: 0,
+                largeur: RESOLUTIONS[0].0,
+                hauteur: RESOLUTIONS[0].1,
+                generateur: Generateur::nouveau(MemoirePartagee::creer, journal),
+            }));
+            let (demandes, recues) = channel();
+            let partage = etat.clone();
+            std::thread::Builder::new()
+                .name("Phone to Webcam".into())
+                .spawn(move || {
+                    let com = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
+                    servir(&partage, recues);
+                    drop(partage);
+                    if com {
+                        CoUninitialize();
+                    }
+                })
+                .map_err(|_| windows::core::Error::from(E_OUTOFMEMORY))?;
+            Ok(ComObject::new(Flux { attributs: Partage(attributs), etat, demandes: Mutex::new(Some(demandes)) }))
         }
     }
 
@@ -128,6 +147,7 @@ impl Flux {
 
     /// Coupe les références (dont celle vers la source, qui forme un cycle).
     pub fn fermer(&self) {
+        self.demandes.lock().unwrap().take();
         let mut e = self.etat.lock().unwrap();
         if let Some(f) = e.file.take() {
             unsafe {
@@ -165,6 +185,9 @@ fn demarrer_verrouille(e: &mut EtatFlux, type_media: Option<&IMFMediaType>) -> w
             }
         }
         file.QueueEventParamVar(MEStreamStarted.0 as u32, &GUID::zeroed(), HRESULT(0), std::ptr::null())?;
+    }
+    if e.etat == MF_STREAM_STATE_STOPPED {
+        e.session += 1;
     }
     e.etat = MF_STREAM_STATE_RUNNING;
     journal(&format!("flux démarré en {}x{}", e.largeur, e.hauteur));
@@ -222,31 +245,81 @@ impl IMFMediaStream_Impl for Flux_Impl {
     }
 
     fn RequestSample(&self, jeton: Ref<IUnknown>) -> windows::core::Result<()> {
-        let mut e = self.etat.lock().unwrap();
-        let file = e.file.as_ref().ok_or_else(arrete)?.0.clone();
-        if e.etat != MF_STREAM_STATE_RUNNING {
-            return Err(MF_E_INVALIDREQUEST.into());
-        }
-        let (largeur, hauteur) = (e.largeur as usize, e.hauteur as usize);
-        unsafe {
-            let echantillon = match &e.allocateur {
-                Some(a) => a.AllocateSample()?,
-                None => {
-                    let s = MFCreateSample()?;
-                    s.AddBuffer(&MFCreateMemoryBuffer((largeur * hauteur * 3 / 2) as u32)?)?;
-                    s
-                }
-            };
-            echantillon.SetSampleTime(MFGetSystemTime())?;
-            echantillon.SetSampleDuration(10_000_000 / IMAGES_PAR_SECONDE as i64)?;
-            let tampon = echantillon.GetBufferByIndex(0)?;
-            remplir(&mut e.generateur, &tampon, largeur, hauteur)?;
-            if let Some(j) = jeton.as_ref() {
-                echantillon.SetUnknown(&MFSampleExtension_Token, j)?;
+        let session = {
+            let e = self.etat.lock().unwrap();
+            if e.file.is_none() {
+                return Err(arrete());
             }
-            file.QueueEventParamUnk(MEMediaSample.0 as u32, &GUID::zeroed(), HRESULT(0), &echantillon)?;
+            if e.etat != MF_STREAM_STATE_RUNNING {
+                return Err(MF_E_INVALIDREQUEST.into());
+            }
+            e.session
+        };
+        let demande = Demande { jeton: jeton.cloned().map(Partage), session };
+        let envoyee = self.demandes.lock().unwrap().as_ref().is_some_and(|d| d.send(demande).is_ok());
+        if envoyee { Ok(()) } else { Err(arrete()) }
+    }
+}
+
+/// Image demandée par le Frame Server.
+struct Demande {
+    jeton: Option<Partage<IUnknown>>,
+    session: u64,
+}
+
+/// Répond aux demandes d'images, à la cadence annoncée. Le Frame Server redemande une image dès
+/// qu'il en reçoit une : répondre aussitôt lui ferait traiter des images en double.
+/// S'arrête quand le flux est fermé ou détruit.
+fn servir(etat: &Mutex<EtatFlux>, demandes: Receiver<Demande>) {
+    let intervalle = Duration::from_secs(1) / IMAGES_PAR_SECONDE;
+    let mut prochaine = Instant::now();
+    for demande in demandes {
+        let mut essais = 0;
+        loop {
+            let maintenant = Instant::now();
+            std::thread::sleep(prochaine.saturating_duration_since(maintenant));
+            // Après une pause ou un retard, on repart de maintenant au lieu de rattraper.
+            prochaine = prochaine.max(maintenant) + intervalle;
+
+            let mut e = etat.lock().unwrap();
+            // Flux arrêté ou redémarré depuis : la demande n'est plus attendue.
+            if e.etat == MF_STREAM_STATE_STOPPED || e.session != demande.session {
+                break;
+            }
+            let Some(file) = e.file.as_ref().map(|f| f.0.clone()) else { return };
+            let Err(erreur) = repondre(&mut e, &file, demande.jeton.as_deref()) else { break };
+            // Souvent passager (tous les tampons sont pris) : on réessaie pendant une seconde.
+            essais += 1;
+            if essais == IMAGES_PAR_SECONDE {
+                journal(&format!("image impossible : {erreur}"));
+                unsafe {
+                    let _ = file.QueueEventParamVar(MEError.0 as u32, &GUID::zeroed(), erreur.code(), std::ptr::null());
+                }
+                break;
+            }
         }
-        Ok(())
+    }
+}
+
+fn repondre(e: &mut EtatFlux, file: &IMFMediaEventQueue, jeton: Option<&IUnknown>) -> windows::core::Result<()> {
+    let (largeur, hauteur) = (e.largeur as usize, e.hauteur as usize);
+    unsafe {
+        let echantillon = match &e.allocateur {
+            Some(a) => a.AllocateSample()?,
+            None => {
+                let s = MFCreateSample()?;
+                s.AddBuffer(&MFCreateMemoryBuffer((largeur * hauteur * 3 / 2) as u32)?)?;
+                s
+            }
+        };
+        echantillon.SetSampleTime(MFGetSystemTime())?;
+        echantillon.SetSampleDuration(10_000_000 / IMAGES_PAR_SECONDE as i64)?;
+        let tampon = echantillon.GetBufferByIndex(0)?;
+        remplir(&mut e.generateur, &tampon, largeur, hauteur)?;
+        if let Some(j) = jeton {
+            echantillon.SetUnknown(&MFSampleExtension_Token, j)?;
+        }
+        file.QueueEventParamUnk(MEMediaSample.0 as u32, &GUID::zeroed(), HRESULT(0), &echantillon)
     }
 }
 
@@ -301,5 +374,43 @@ impl IMFMediaStream2_Impl for Flux_Impl {
 
     fn GetStreamState(&self) -> windows::core::Result<MF_STREAM_STATE> {
         Ok(self.etat.lock().unwrap().etat)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Lit la webcam comme une application, sans le Frame Server ni installation.
+    #[test]
+    fn respecte_la_cadence_annoncee() {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            MFStartup(MF_VERSION, MFSTARTUP_FULL).unwrap();
+            let activateur: IMFActivate = crate::activateur::Activateur::creer().unwrap().cast().unwrap();
+            let source: IMFMediaSource = activateur.ActivateObject().unwrap();
+            let lecteur = MFCreateSourceReaderFromMediaSource(&source, None).unwrap();
+            let flux = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
+            lecteur.SetStreamSelection(flux, true).unwrap();
+            let lire = |nombre: u32| {
+                let debut = Instant::now();
+                let mut recues = 0;
+                while recues < nombre {
+                    let (mut drapeaux, mut image) = (0, None);
+                    lecteur.ReadSample(flux, 0, None, Some(&mut drapeaux), None, Some(&mut image)).unwrap();
+                    assert_eq!(drapeaux & MF_SOURCE_READERF_ERROR.0 as u32, 0);
+                    recues += image.is_some() as u32;
+                }
+                nombre as f64 / debut.elapsed().as_secs_f64()
+            };
+            lire(5);
+            let ips = lire(45);
+            assert!((27.0..31.5).contains(&ips), "{ips:.1} images/s");
+            // Après une pause, pas de rafale pour rattraper le retard.
+            std::thread::sleep(Duration::from_millis(500));
+            let ips = lire(15);
+            assert!(ips < 34.0, "{ips:.1} images/s après une pause");
+            source.Shutdown().unwrap();
+        }
     }
 }
