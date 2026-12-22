@@ -207,7 +207,7 @@ fn traduire(ev: Evenement) -> EvenementUi {
             camera: camera.clone(),
             ..EvenementUi::nouveau(G::Connecte, format!("{appareil} ({systeme})"))
         },
-        Evenement::Statistiques { largeur, hauteur, ips, debit_kbps, latence_ms, sautees } => EvenementUi {
+        Evenement::Statistiques { largeur, hauteur, ips, debit_kbps, latence_ms, sautees, .. } => EvenementUi {
             largeur,
             hauteur,
             ips,
@@ -258,6 +258,7 @@ pub fn connecter(destination: DestinationUi, evenements: StreamSink<EvenementUi>
         debit: (debit > 0).then_some(debit * 1000),
         orientation: *ORIENTATION.lock().unwrap(),
         camera: None,
+        decodage_logiciel: false,
     };
     let moteur = Moteur::demarrer(dest, reglages, webcam, move |ev| {
         let _ = evenements.add(traduire(ev));

@@ -6,6 +6,9 @@
 //! d'une image d'aperçu. L'interface reçoit des [`Evenement`] et lit l'aperçu quand elle veut.
 
 pub mod cadrage;
+pub mod decodeur;
+#[cfg(windows)]
+mod decodeur_mf;
 pub mod orientation;
 pub mod webcam;
 #[cfg(target_os = "linux")]
@@ -21,13 +24,13 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
-use openh264::decoder::Decoder;
 use openh264::formats::YUVSource;
 use phone_to_webcam_core::connexion::{self, Connexion};
 use phone_to_webcam_core::protocole::{ConfigPc, ImageVideo};
 pub use phone_to_webcam_core::protocole::{ControlePc, Controles};
 use phone_to_webcam_core::usb;
 
+use decodeur::Decodeur;
 pub use orientation::Orientation;
 pub use webcam::Webcam;
 
@@ -90,6 +93,8 @@ pub struct Reglages {
     pub orientation: Orientation,
     /// Caméra demandée au téléphone (« arriere » ou « avant », `None` : la sienne).
     pub camera: Option<String>,
+    /// Décode avec le processeur même si la carte graphique sait le faire.
+    pub decodage_logiciel: bool,
 }
 
 /// Réglages modifiables pendant que le moteur tourne.
@@ -104,6 +109,8 @@ struct Commandes {
     camera_change: AtomicBool,
     /// Contrôles de la caméra à envoyer (zoom, lampe...), dans l'ordre.
     controles: Mutex<Vec<ControlePc>>,
+    /// Dernière fois que l'interface a demandé l'aperçu.
+    apercu_lu: Mutex<Option<Instant>>,
 }
 
 /// Ce que le moteur signale à l'interface.
@@ -113,7 +120,7 @@ pub enum Evenement {
     Connexion { hote: String, port: u16 },
     Connecte { appareil: String, systeme: String, camera: String, largeur: u32, hauteur: u32, ips: u32, debit: u32 },
     /// Statistiques, une fois par seconde.
-    Statistiques { largeur: u32, hauteur: u32, ips: f32, debit_kbps: f32, latence_ms: Option<u32>, sautees: u32 },
+    Statistiques { largeur: u32, hauteur: u32, ips: f32, debit_kbps: f32, latence_ms: Option<u32>, sautees: u32, decodage_materiel: bool },
     Batterie { niveau: u32, en_charge: bool },
     /// Contrôles de la caméra (zoom, lampe...) : possibilités et valeurs actuelles.
     /// Envoyé à la connexion puis après chaque changement.
@@ -171,6 +178,7 @@ impl Moteur {
             camera: Mutex::new(reglages.camera.clone()),
             camera_change: AtomicBool::new(false),
             controles: Mutex::new(Vec::new()),
+            apercu_lu: Mutex::new(None),
         });
         let contexte = Contexte {
             commandes: commandes.clone(),
@@ -217,6 +225,7 @@ impl Moteur {
 
     /// Dernière image d'aperçu, si elle est plus récente que `numero_connu`.
     pub fn apercu_depuis(&self, numero_connu: u64) -> Option<Arc<ImageApercu>> {
+        *self.commandes.apercu_lu.lock().unwrap() = Some(Instant::now());
         self.apercu.lock().unwrap().as_ref().filter(|i| i.numero > numero_connu).cloned()
     }
 
@@ -273,6 +282,19 @@ fn retard(file: &VecDeque<ImageVideo>) -> Duration {
     }
 }
 
+/// Ce fil passe après ceux des autres applications : un jeu ou un logiciel qui a besoin du
+/// processeur l'obtient d'abord, quitte à sauter quelques images de la webcam.
+fn ceder_le_processeur() {
+    #[cfg(windows)]
+    unsafe {
+        use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL};
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    }
+}
+
+/// Sans demande de l'interface depuis ce temps, l'aperçu n'est plus préparé.
+const APERCU_OUBLIE: Duration = Duration::from_millis(500);
+
 impl Contexte {
     fn arrete(&self) -> bool {
         self.arret.load(Ordering::Relaxed)
@@ -287,6 +309,7 @@ impl Contexte {
     }
 
     fn boucle(mut self) {
+        ceder_le_processeur();
         while !self.arrete() {
             let (hote, port) = match self.destination.resoudre() {
                 Ok(d) => d,
@@ -345,7 +368,7 @@ impl Contexte {
 
     /// Reçoit et décode jusqu'à la coupure ou l'arrêt. Renvoie la raison de la fin.
     fn recevoir(&mut self, connexion: &Connexion) -> Result<String> {
-        let mut decodeur = Decoder::new().context("création du décodeur H.264")?;
+        let mut decodeur = Decodeur::nouveau(self.reglages.decodage_logiciel)?;
         // Tant qu'on n'a pas vu d'image clé, on ne peut rien décoder.
         let mut attend_cle = true;
         let _ = connexion.emetteur.demander_image_cle();
@@ -361,7 +384,6 @@ impl Contexte {
         let mut latence = None;
         let mut camera_actuelle = connexion.hello.camera.clone();
         let mut dernier_apercu = Instant::now() - Duration::from_secs(1);
-        let mut rgba = Vec::new();
 
         while !self.arrete() {
             if self.commandes.debit_change.swap(false, Ordering::Relaxed) {
@@ -443,15 +465,20 @@ impl Contexte {
                 if img.est_cle() {
                     attend_cle = false;
                 }
-                match decodeur.decode(&img.donnees) {
+                let derniere = en_attente.is_empty() || debut_lot.elapsed() >= Duration::from_millis(30);
+                let pour_webcam = derniere && self.webcam.as_ref().is_some_and(|w| w.lock().unwrap().attend_image());
+                let pour_apercu = derniere
+                    && self.reglages.apercu
+                    && dernier_apercu.elapsed() >= Duration::from_millis(30)
+                    && self.commandes.apercu_lu.lock().unwrap().is_some_and(|t| t.elapsed() < APERCU_OUBLIE);
+                match decodeur.decoder(&img.donnees, pour_webcam || pour_apercu) {
                     Ok(Some(yuv)) => {
                         stats.images += 1;
                         let (l, h) = yuv.dimensions();
                         stats.largeur = l as u32;
                         stats.hauteur = h as u32;
-                        let derniere = en_attente.is_empty() || debut_lot.elapsed() >= Duration::from_millis(30);
-                        if derniere {
-                            let o = Orientation::decoder(self.commandes.orientation.load(Ordering::Relaxed));
+                        let o = Orientation::decoder(self.commandes.orientation.load(Ordering::Relaxed));
+                        if pour_webcam {
                             if o.est_neutre() {
                                 self.envoyer_webcam(&yuv);
                             } else {
@@ -460,16 +487,16 @@ impl Contexte {
                                 self.envoyer_webcam(&tournee);
                                 self.image_tournee = tournee;
                             }
-                            if self.reglages.apercu && dernier_apercu.elapsed() >= Duration::from_millis(30) {
-                                dernier_apercu = Instant::now();
-                                self.publier_apercu(&yuv, &mut rgba, o);
-                            }
+                        }
+                        if pour_apercu {
+                            dernier_apercu = Instant::now();
+                            self.publier_apercu(&yuv, o);
                         }
                     }
                     Ok(None) => {}
                     Err(e) => {
                         (self.signaler)(Evenement::Avertissement(format!(
-                            "erreur de décodage ({e}), demande d'une image clé"
+                            "erreur de décodage ({e:#}), demande d'une image clé"
                         )));
                         attend_cle = true;
                         let _ = connexion.emetteur.demander_image_cle();
@@ -490,6 +517,7 @@ impl Contexte {
                     debit_kbps: stats.octets as f32 * 8.0 / 1000.0 / e.as_secs_f32(),
                     latence_ms: latence,
                     sautees: stats.sautees,
+                    decodage_materiel: decodeur.est_materiel(),
                 });
                 stats = Statistiques { largeur: stats.largeur, hauteur: stats.hauteur, ..Statistiques::nouvelles() };
             }
@@ -518,17 +546,11 @@ impl Contexte {
         }
     }
 
-    fn publier_apercu(&mut self, yuv: &openh264::decoder::DecodedYUV, rgba: &mut Vec<u8>, o: Orientation) {
+    fn publier_apercu(&mut self, yuv: &impl YUVSource, o: Orientation) {
         let (l, h) = yuv.dimensions();
-        rgba.resize(l * h * 4, 0);
-        yuv.write_rgba8(rgba);
         let max = self.reglages.largeur_apercu_max;
-        let (mut rgba_final, mut lf, mut hf) = if max > 0 && l > max {
-            let hf = h * max / l;
-            (reduire_rgba(rgba, l, h, max, hf), max, hf)
-        } else {
-            (rgba.clone(), l, h)
-        };
+        let (mut lf, mut hf) = if max > 0 && l > max { (max, h * max / l) } else { (l, h) };
+        let mut rgba_final = orientation::rgba_reduit(yuv, lf, hf);
         if !o.est_neutre() {
             (lf, hf) = orientation::transformer_plan(&rgba_final, lf, hf, lf * 4, 4, o, &mut self.apercu_tourne);
             std::mem::swap(&mut rgba_final, &mut self.apercu_tourne);
@@ -554,39 +576,9 @@ impl Statistiques {
     }
 }
 
-/// Réduction RGBA au plus proche voisin.
-pub fn reduire_rgba(src: &[u8], ls: usize, hs: usize, ld: usize, hd: usize) -> Vec<u8> {
-    let mut dest = vec![0u8; ld * hd * 4];
-    if ld == 0 || hd == 0 {
-        return dest;
-    }
-    let colonnes: Vec<usize> = (0..ld).map(|x| x * ls / ld * 4).collect();
-    for y in 0..hd {
-        let ligne = &src[(y * hs / hd) * ls * 4..];
-        let d = &mut dest[y * ld * 4..(y + 1) * ld * 4];
-        for (px, &xs) in d.chunks_exact_mut(4).zip(&colonnes) {
-            px.copy_from_slice(&ligne[xs..xs + 4]);
-        }
-    }
-    dest
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn reduction_rgba() {
-        // 4x2 : colonnes rouges et bleues alternées, réduites à 2x1.
-        let mut src = Vec::new();
-        for _ in 0..2 {
-            for x in 0..4 {
-                src.extend_from_slice(if x % 2 == 0 { &[255, 0, 0, 255] } else { &[0, 0, 255, 255] });
-            }
-        }
-        let d = reduire_rgba(&src, 4, 2, 2, 1);
-        assert_eq!(d, vec![255, 0, 0, 255, 255, 0, 0, 255]);
-    }
 
     #[test]
     fn destination_ip() {

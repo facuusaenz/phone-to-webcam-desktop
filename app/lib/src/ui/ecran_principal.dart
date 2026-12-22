@@ -87,7 +87,7 @@ class _EcranPrincipalState extends State<EcranPrincipal> {
     _chercherUsb();
     // Les téléphones branchés apparaissent seuls : adb est interrogé toutes les 2 s.
     _minuteurUsb = Timer.periodic(const Duration(seconds: 2), (_) {
-      if (_etat == _Etat.deconnecte && !_rechercheUsb) _chercherUsb(silencieux: true);
+      if (_etat == _Etat.deconnecte && !_rechercheUsb && !_fenetreCachee) _chercherUsb(silencieux: true);
     });
     _minuteurApercu = Timer.periodic(const Duration(milliseconds: 33), (_) => _lireApercu());
   }
@@ -254,8 +254,14 @@ class _EcranPrincipalState extends State<EcranPrincipal> {
     });
   }
 
+  static bool get _fenetreCachee => switch (WidgetsBinding.instance.lifecycleState) {
+    AppLifecycleState.hidden || AppLifecycleState.paused => true,
+    _ => false,
+  };
+
   void _lireApercu() {
-    if (_etat == _Etat.deconnecte || _decodageApercu) return;
+    // Fenêtre réduite : sans demande, le moteur cesse de préparer l'aperçu. La webcam continue.
+    if (_etat == _Etat.deconnecte || _decodageApercu || _fenetreCachee) return;
     final img = _service.apercu(_numeroApercu);
     if (img == null) return;
     _numeroApercu = img.numero;

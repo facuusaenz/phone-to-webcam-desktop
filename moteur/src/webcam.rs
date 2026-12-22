@@ -29,6 +29,10 @@ impl Webcam {
     pub fn est_utilisee(&self) -> bool {
         false
     }
+
+    pub fn attend_image(&self) -> bool {
+        false
+    }
 }
 
 #[cfg(windows)]
@@ -98,6 +102,12 @@ mod windows_impl {
         /// Indique si une application utilise la webcam (la mémoire partagée est ouverte).
         pub fn est_utilisee(&self) -> bool {
             self.memoire.is_some()
+        }
+
+        /// Indique si [`Self::envoyer`] servirait à quelque chose maintenant : une application
+        /// utilise la webcam, ou il est temps de vérifier.
+        pub fn attend_image(&self) -> bool {
+            self.memoire.is_some() || self.dernier_essai.is_none_or(|t| t.elapsed() >= Duration::from_secs(1))
         }
 
         /// Crée la webcam « Phone to Webcam ». Elle disparaît quand le récepteur se ferme.

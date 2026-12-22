@@ -129,6 +129,79 @@ impl ImageI420 {
     }
 }
 
+impl ImageI420 {
+    /// Remplace le contenu par une image NV12 (U et V entrelacés, lignes de `pas` octets).
+    pub fn depuis_nv12(&mut self, y: &[u8], uv: &[u8], pas: usize, largeur: usize, hauteur: usize) {
+        let (lc, hc) = (largeur.div_ceil(2), hauteur.div_ceil(2));
+        self.largeur = largeur;
+        self.hauteur = hauteur;
+        self.y.resize(largeur * hauteur, 0);
+        self.u.resize(lc * hc, 0);
+        self.v.resize(lc * hc, 0);
+        for (d, s) in self.y.chunks_exact_mut(largeur).zip(y.chunks(pas)) {
+            d.copy_from_slice(&s[..largeur]);
+        }
+        for ((du, dv), s) in self.u.chunks_exact_mut(lc).zip(self.v.chunks_exact_mut(lc)).zip(uv.chunks(pas)) {
+            for ((u, v), c) in du.iter_mut().zip(dv).zip(s.as_chunks::<2>().0) {
+                *u = c[0];
+                *v = c[1];
+            }
+        }
+    }
+}
+
+/// Convertit une image en RGBA, réduite à `ld` x `hd` (plus proche voisin). Convertir
+/// seulement les pixels gardés coûte moins que convertir l'image entière puis la réduire.
+pub fn rgba_reduit(src: &impl YUVSource, ld: usize, hd: usize) -> Vec<u8> {
+    #[cfg(target_arch = "x86_64")]
+    if is_x86_feature_detected!("avx2") {
+        // SAFETY : on vient de vérifier que le processeur a AVX2.
+        return unsafe { rgba_reduit_avx2(src, ld, hd) };
+    }
+    rgba_reduit_commun(src, ld, hd)
+}
+
+/// Même code, compilé avec des instructions qui traitent plus de pixels à la fois.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+fn rgba_reduit_avx2(src: &impl YUVSource, ld: usize, hd: usize) -> Vec<u8> {
+    rgba_reduit_commun(src, ld, hd)
+}
+
+#[inline(always)]
+fn rgba_reduit_commun(src: &impl YUVSource, ld: usize, hd: usize) -> Vec<u8> {
+    let (ls, hs) = src.dimensions();
+    let (py, pu, pv) = src.strides();
+    let mut dest = vec![0u8; ld * hd * 4];
+    if ls == 0 || hs == 0 || ld == 0 || hd == 0 {
+        return dest;
+    }
+    let colonnes: Vec<u32> = (0..ld).map(|x| (x * ls / ld) as u32).collect();
+    // On rassemble d'abord les pixels gardés, puis on calcule : la seconde boucle, sans
+    // accès dispersés, est vectorisée par le compilateur.
+    let mut yuv = vec![[0u8; 3]; ld];
+    for (yd, ligne) in dest.chunks_exact_mut(ld * 4).enumerate() {
+        let ys = yd * hs / hd;
+        let y = &src.y()[ys * py..][..ls];
+        let u = &src.u()[ys / 2 * pu..][..ls.div_ceil(2)];
+        let v = &src.v()[ys / 2 * pv..][..ls.div_ceil(2)];
+        for (d, &x) in yuv.iter_mut().zip(&colonnes) {
+            let x = x as usize;
+            *d = [y[x], u[x / 2], v[x / 2]];
+        }
+        for (px, &[y, u, v]) in ligne.as_chunks_mut::<4>().0.iter_mut().zip(&yuv) {
+            // BT.601, plage limitée, en virgule fixe sur 16 bits.
+            let l = 76309 * (y as i32 - 16) + 32768;
+            let (cb, cr) = (u as i32 - 128, v as i32 - 128);
+            let r = ((l + 104597 * cr) >> 16).clamp(0, 255);
+            let g = ((l - 25675 * cb - 53279 * cr) >> 16).clamp(0, 255);
+            let b = ((l + 132201 * cb) >> 16).clamp(0, 255);
+            *px = (r as u32 | (g as u32) << 8 | (b as u32) << 16 | 0xff00_0000).to_le_bytes();
+        }
+    }
+    dest
+}
+
 impl YUVSource for ImageI420 {
     fn dimensions(&self) -> (usize, usize) {
         (self.largeur, self.hauteur)

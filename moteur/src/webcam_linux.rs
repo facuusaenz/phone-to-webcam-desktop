@@ -113,6 +113,11 @@ impl Webcam {
     pub fn est_utilisee(&self) -> bool {
         false
     }
+
+    /// Faute de le savoir, on envoie toujours.
+    pub fn attend_image(&self) -> bool {
+        true
+    }
 }
 
 /// Cherche dans /sys le périphérique v4l2loopback nommé « Phone to Webcam ».

@@ -159,7 +159,15 @@ cargo run --release -p faux-telephone
 cargo run --release -p ptw-recepteur -- --ip 127.0.0.1
 ```
 
+## Performances
+
+La carte graphique décode la vidéo (Windows), y compris une puce intégrée au processeur. Sans carte
+capable, ou si elle échoue en route, l'application passe seule au décodage par le processeur (OpenH264).
+Pour comparer : `ptw-recepteur --decodage-logiciel`.
+
+Le moteur tourne en priorité basse et ne prépare que les images regardées : rien pour l'aperçu quand
+la fenêtre est réduite, rien pour la webcam quand aucune application ne l'utilise.
+
 ## Suite prévue
 
-1. Décodage matériel (Media Foundation) à la place d'OpenH264.
-2. Webcam virtuelle sous Windows 10 (filtre DirectShow) et macOS.
+1. Webcam virtuelle sous Windows 10 (filtre DirectShow) et macOS.

@@ -67,6 +67,10 @@ struct Options {
     /// Dans la fenêtre : C change de caméra, + et - règlent le zoom, L allume la lampe.
     #[arg(long, value_parser = ["arriere", "avant"])]
     camera: Option<String>,
+
+    /// Décode la vidéo avec le processeur au lieu de la carte graphique.
+    #[arg(long)]
+    decodage_logiciel: bool,
 }
 
 fn main() {
@@ -121,10 +125,11 @@ fn executer(opts: Options) -> Result<()> {
     let reglages = Reglages {
         enregistrer: opts.enregistrer.clone(),
         apercu: !opts.sans_fenetre,
-        largeur_apercu_max: 0,
+        largeur_apercu_max: 1280,
         debit: opts.debit.map(|k| k * 1000),
         orientation: Orientation::nouvelle(opts.rotation.parse()?, opts.miroir),
         camera: opts.camera.clone(),
+        decodage_logiciel: opts.decodage_logiciel,
     };
     let mut appareil = String::new();
     // Caméra en cours, pour la touche C de la fenêtre.
@@ -141,13 +146,14 @@ fn executer(opts: Options) -> Result<()> {
                 *camera_evenements.lock().unwrap() = camera.clone();
                 format!("Connecté à {a} ({systeme}) : caméra {camera}, {largeur}x{hauteur}, {ips} i/s, {} kbit/s", debit / 1000)
             }
-            Evenement::Statistiques { largeur, hauteur, ips, debit_kbps, latence_ms, sautees } => {
+            Evenement::Statistiques { largeur, hauteur, ips, debit_kbps, latence_ms, sautees, decodage_materiel } => {
                 if sautees > 0 {
                     eprintln!("{sautees} images sautées pour rattraper le retard (réseau ou décodage trop lent)");
                 }
                 format!(
-                    "TITRE:Phone to Webcam - {appareil} - {largeur}x{hauteur} - {ips:.0} i/s - {debit_kbps:.0} kbit/s - réseau ~{} ms",
-                    latence_ms.map(|l| l.to_string()).unwrap_or("?".into())
+                    "TITRE:Phone to Webcam - {appareil} - {largeur}x{hauteur} - {ips:.0} i/s - {debit_kbps:.0} kbit/s - réseau ~{} ms - décodage {}",
+                    latence_ms.map(|l| l.to_string()).unwrap_or("?".into()),
+                    if decodage_materiel { "matériel" } else { "logiciel" }
                 )
             }
             Evenement::Batterie { niveau, .. } => format!("Batterie du téléphone : {niveau} %"),
