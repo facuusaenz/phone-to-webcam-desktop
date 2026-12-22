@@ -1,7 +1,7 @@
 //! ptw-recepteur : récepteur PC en ligne de commande.
 //!
 //! Se connecte à l'application mobile (Wi-Fi ou USB), affiche la vidéo dans une fenêtre
-//! et, sous Windows 11, l'envoie à la webcam virtuelle « Phone to Webcam » utilisable
+//! et, sous Windows, l'envoie à la webcam virtuelle « Phone to Webcam » utilisable
 //! dans Zoom, Teams, Discord, OBS... Tout le travail est fait par le crate `ptw_moteur`.
 
 use std::path::PathBuf;

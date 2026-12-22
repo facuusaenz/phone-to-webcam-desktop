@@ -4,7 +4,7 @@ Application PC de Phone to Webcam : elle reçoit la vidéo de la caméra du tél
 [phone-to-webcam-mobile](https://github.com/facuusaenz/phone-to-webcam-mobile)) en Wi-Fi ou en USB.
 
 > État : **phase 2** (USB Android sans installation, réglages depuis le PC). L'application PC
-> (Flutter) trouve le téléphone, affiche la vidéo et, sous Windows 11, l'expose comme webcam « Phone to Webcam »
+> (Flutter) trouve le téléphone, affiche la vidéo et, sous Windows, l'expose comme webcam « Phone to Webcam »
 > à Zoom, Teams, Discord, OBS, Caméra Windows... Le récepteur en ligne de commande `ptw-recepteur` fait la même chose sans interface.
 
 ## Contenu
@@ -16,6 +16,7 @@ Application PC de Phone to Webcam : elle reçoit la vidéo de la caméra du tél
 | `moteur/`         | Moteur de réception : connexion, reconnexion, décodage, aperçu, webcam virtuelle |
 | `recepteur/`      | `ptw-recepteur` : récepteur en ligne de commande avec fenêtre d'aperçu |
 | `camera-virtuelle/` | `ptw_camera.dll` : webcam virtuelle Windows 11 (source Media Foundation) |
+| `camera-directshow/` | `ptw_camera_dshow.dll` : webcam virtuelle Windows 10 (filtre DirectShow, 64 et 32 bits) |
 | `image-partagee/` | Mémoire partagée entre le récepteur et la webcam virtuelle           |
 | `faux-telephone/` | Simule le téléphone avec une mire animée, pour tester sans téléphone |
 | `scripts/`        | Installation et désinstallation de la webcam virtuelle (Windows, Linux) |
@@ -52,7 +53,7 @@ marche donc sans installer les outils Android ; il reste à activer le débogage
 Options CMake : `-DPTW_EMBARQUER_ADB=OFF` pour ne pas l'embarquer, `-DPTW_PLATFORM_TOOLS=<dossier>`
 pour utiliser un dossier platform-tools déjà présent.
 
-À l'ouverture, l'application démarre la webcam virtuelle (si `ptw_camera.dll` est installée, voir
+À l'ouverture, l'application démarre la webcam virtuelle (si elle est installée, voir
 plus bas) et cherche les téléphones en Wi-Fi et en USB. Choisis **Wi-Fi** ou **USB** en haut de la
 liste (l'application passe d'elle-même en USB quand un téléphone est branché), clique sur un
 téléphone, ou tape l'adresse IP affichée sur le téléphone puis « Se connecter ».
@@ -106,21 +107,27 @@ Le titre de la fenêtre affiche la résolution, les images par seconde, le débi
 `adb` est cherché dans la variable `ADB`, puis à côté de l'exécutable, puis dans
 `ANDROID_HOME` / `ANDROID_SDK_ROOT`, puis dans `%LOCALAPPDATA%\Android\Sdk\platform-tools`, puis dans le `PATH`.
 
-## Webcam virtuelle (Windows 11)
+## Webcam virtuelle (Windows)
 
 Installation, une seule fois, dans un PowerShell **ouvert en administrateur**, à la racine du dépôt :
 
 ```powershell
 cargo build --release
+# Windows 10 seulement, pour les applications 32 bits :
+rustup target add i686-pc-windows-msvc
+cargo build --release -p ptw_camera_dshow --target i686-pc-windows-msvc
+
 powershell -ExecutionPolicy Bypass -File scripts\installer-webcam.ps1
 ```
 
-Le script copie `ptw_camera.dll` dans `C:\Program Files\Phone to Webcam` et l'enregistre.
+Le script copie dans `C:\Program Files\Phone to Webcam` la webcam qui convient à ta version de
+Windows (`ptw_camera.dll` pour Windows 11, `ptw_camera_dshow.dll` pour Windows 10) et l'enregistre.
 Relance-le après chaque modification de la webcam virtuelle.
 
-Ensuite, lance simplement `ptw-recepteur` (sans droits administrateur) : il crée la webcam
-« Phone to Webcam », qui existe tant qu'il tourne. Choisis-la dans Zoom, Teams, Discord,
-OBS ou l'application Caméra. Sans image du téléphone, elle affiche une silhouette de téléphone.
+Ensuite, lance simplement `ptw-recepteur` (sans droits administrateur), puis choisis
+« Phone to Webcam » dans Zoom, Teams, Discord, OBS ou un navigateur. Sous Windows 11, la webcam
+existe tant que le récepteur tourne. Sous Windows 10, elle reste dans la liste, et l'application
+Caméra de Windows ne la voit pas (elle ignore les webcams DirectShow). Sans image du téléphone, elle affiche une silhouette de téléphone.
 
 - `--sans-fenetre` : pas d'aperçu, seulement la webcam.
 - `--sans-webcam` : aperçu seulement.
@@ -170,4 +177,4 @@ la fenêtre est réduite, rien pour la webcam quand aucune application ne l'util
 
 ## Suite prévue
 
-1. Webcam virtuelle sous Windows 10 (filtre DirectShow) et macOS.
+1. Webcam virtuelle sous macOS.

@@ -1,0 +1,13 @@
+[package]
+name = "ptw_camera_dshow"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+# DLL COM chargée par les applications qui utilisent la webcam (Zoom, OBS, navigateurs...).
+crate-type = ["cdylib"]
+
+[target.'cfg(windows)'.dependencies]
+ptw_image_partagee = { version = "0.1.0", path = "../image-partagee" }
+windows = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Media", "Win32_Media_DirectShow", "Win32_Media_KernelStreaming", "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Diagnostics_Debug", "Win32_System_LibraryLoader", "Win32_System_Ole", "Win32_System_Registry", "Win32_System_SystemServices", "Win32_System_Variant"] }
+windows-core = "0.101.0"

@@ -591,6 +591,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ptw_camera_dshow"
+version = "0.1.0"
+dependencies = [
+ "ptw_image_partagee",
+ "windows",
+ "windows-core",
+]
+
+[[package]]
 name = "ptw_image_partagee"
 version = "0.1.0"
 dependencies = [

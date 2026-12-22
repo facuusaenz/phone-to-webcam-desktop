@@ -1,6 +1,6 @@
 # Webcam virtuelle Windows
 
-## Fonctionnement
+## Fonctionnement (Windows 11)
 
 ```
 téléphone ──H.264──▶ ptw-recepteur ──NV12──▶ mémoire partagée ──▶ ptw_camera.dll ──▶ Zoom, Teams...
@@ -25,6 +25,30 @@ La DLL est écrite en Rust avec le crate `windows`. Sa structure reprend l'exemp
 activateur (`IMFActivate`), source (`IMFMediaSourceEx`, `IMFSampleAllocatorControl`, `IKsControl`)
 et flux (`IMFMediaStream2`).
 
+## Windows 10 : DirectShow
+
+```
+téléphone ──H.264──▶ ptw-recepteur ──NV12──▶ mémoire partagée ──▶ ptw_camera_dshow.dll
+                     (décode)                Local\PhoneToWebcamImage   (dans Zoom, OBS, Chrome...)
+```
+
+Windows 10 n'a pas `MFCreateVirtualCamera`. La webcam y est un filtre source DirectShow, inscrit dans
+la liste des caméras. Les différences avec Windows 11 :
+
+- Chaque application charge la DLL dans son propre processus, d'où une version 64 bits et une
+  version 32 bits. Plusieurs applications peuvent utiliser la webcam en même temps.
+- La mémoire partagée est limitée à la session de l'utilisateur (`Local\`), car une application
+  ordinaire n'a pas le droit de créer un objet global. Le récepteur essaie les deux noms.
+- La webcam reste dans la liste quand le récepteur est fermé, et montre alors la mire d'attente.
+- Les applications qui n'utilisent que Media Foundation, comme Caméra de Windows, ne la voient pas.
+
+Formats proposés : NV12, YUY2 et I420, en 1280x720, 1920x1080 et 640x480, jusqu'à 30 i/s.
+
+Pour l'essayer sous Windows 11 : `installer-webcam.ps1 -DirectShow`, puis lance le récepteur ou
+l'application avec la variable d'environnement `PTW_DIRECTSHOW=1`. Sans droits administrateur, pour
+l'utilisateur actuel seulement : `regsvr32 /n /i:user ptw_camera_dshow.dll` (`regsvr32 /n /u /i:user`
+pour la retirer).
+
 ## Pourquoi « C:\Program Files » ?
 
 Le Frame Server tourne sous le compte LocalService, qui ne peut pas lire ton dossier utilisateur.
@@ -35,7 +59,7 @@ droits administrateur.
 ## Dépannage
 
 - **« Webcam virtuelle indisponible »** au lancement du récepteur : la DLL n'est pas installée
-  (lance `scripts\installer-webcam.ps1` en administrateur) ou Windows n'est pas Windows 11.
+  (lance `scripts\installer-webcam.ps1` en administrateur).
 - **La webcam n'apparaît pas** dans une application : vérifie que le récepteur tourne, puis
   redémarre l'application (certaines ne relisent la liste des caméras qu'au démarrage).
 - **Mire d'attente au lieu de l'image** : le récepteur n'a pas encore reçu d'image du téléphone,

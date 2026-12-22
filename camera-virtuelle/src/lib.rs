@@ -15,7 +15,6 @@
 mod activateur;
 mod commun;
 mod flux;
-mod generateur;
 mod source;
 
 use std::ffi::c_void;

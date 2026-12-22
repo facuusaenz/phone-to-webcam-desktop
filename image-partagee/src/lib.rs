@@ -22,9 +22,18 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering, fence};
 
 pub const NOM: &str = "Global\\PhoneToWebcamImage";
 
+/// Nom de la zone créée par la webcam DirectShow (Windows 10). Elle tourne dans l'application qui
+/// ouvre la webcam, sans le privilège nécessaire pour créer un objet global : la zone se limite
+/// donc à la session de l'utilisateur, où tourne aussi le récepteur.
+pub const NOM_SESSION: &str = "Local\\PhoneToWebcamImage";
+
 /// Identifiant COM de la webcam virtuelle (`ptw_camera.dll`), passé par le récepteur à
 /// `MFCreateVirtualCamera`. Il ne doit plus changer une fois publié.
 pub const CLSID_CAMERA: u128 = 0xb0cef6cd_aa9a_4a91_85da_e6a98e73674e;
+
+/// Identifiant COM de la webcam DirectShow (`ptw_camera_dshow.dll`). Il ne doit plus changer.
+pub const CLSID_CAMERA_DSHOW: u128 = 0x12d03304_6b19_46e0_b465_4a62d231baa6;
+
 pub const MAGIQUE: u32 = u32::from_le_bytes(*b"PTW1");
 pub const VERSION: u32 = 1;
 pub const TAILLE_ENTETE: usize = 64;
@@ -240,7 +249,11 @@ pub fn redimensionner_nv12(
 }
 
 #[cfg(windows)]
+mod generateur;
+#[cfg(windows)]
 mod windows_impl;
+#[cfg(windows)]
+pub use generateur::Generateur;
 #[cfg(windows)]
 pub use windows_impl::{MemoirePartagee, maintenant_ms};
 

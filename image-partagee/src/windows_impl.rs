@@ -12,14 +12,14 @@ use windows::Win32::System::Memory::{
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::core::{HSTRING, w};
 
-use crate::{NOM, TAILLE_TOTALE, Zone};
+use crate::{NOM, NOM_SESSION, TAILLE_TOTALE, Zone};
 
 /// Millisecondes depuis le démarrage de Windows : même horloge dans tous les processus.
 pub fn maintenant_ms() -> u64 {
     unsafe { GetTickCount64() }
 }
 
-/// Zone de mémoire partagée nommée [`NOM`].
+/// Zone de mémoire partagée nommée [`NOM`] ou [`NOM_SESSION`].
 pub struct MemoirePartagee {
     handle: HANDLE,
     vue: MEMORY_MAPPED_VIEW_ADDRESS,
@@ -35,6 +35,15 @@ impl MemoirePartagee {
     /// Tout le monde reçoit le droit de lecture et d'écriture, pour que le récepteur,
     /// lancé par l'utilisateur, puisse y écrire.
     pub fn creer() -> windows::core::Result<Self> {
+        Self::creer_nommee(NOM)
+    }
+
+    /// Comme [`Self::creer`], pour la webcam DirectShow chargée dans l'application elle-même.
+    pub fn creer_session() -> windows::core::Result<Self> {
+        Self::creer_nommee(NOM_SESSION)
+    }
+
+    fn creer_nommee(nom: &str) -> windows::core::Result<Self> {
         unsafe {
             // Contrôle d'accès : tout le monde, le système et LocalService ; niveau d'intégrité bas
             // accepté pour que même un processus restreint puisse écrire.
@@ -56,7 +65,7 @@ impl MemoirePartagee {
                 PAGE_READWRITE,
                 0,
                 TAILLE_TOTALE as u32,
-                &HSTRING::from(NOM),
+                &HSTRING::from(nom),
             );
             let _ = LocalFree(Some(HLOCAL(sd.0)));
             let handle = resultat?;
@@ -74,7 +83,8 @@ impl MemoirePartagee {
     /// Échoue tant qu'aucune application n'a ouvert la webcam virtuelle.
     pub fn ouvrir() -> windows::core::Result<Self> {
         unsafe {
-            let handle = OpenFileMappingW(FILE_MAP_WRITE.0, false, &HSTRING::from(NOM))?;
+            let handle = OpenFileMappingW(FILE_MAP_WRITE.0, false, &HSTRING::from(NOM))
+                .or_else(|_| OpenFileMappingW(FILE_MAP_WRITE.0, false, &HSTRING::from(NOM_SESSION)))?;
             Self::projeter(handle, FILE_MAP_WRITE)
         }
     }

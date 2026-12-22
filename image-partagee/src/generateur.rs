@@ -3,15 +3,14 @@
 
 use std::time::{Duration, Instant};
 
-use ptw_image_partagee::{MemoirePartagee, maintenant_ms, redimensionner_nv12};
-
-use crate::commun::journal;
+use crate::{MemoirePartagee, maintenant_ms, redimensionner_nv12};
 
 /// Au-delà de ce délai sans nouvelle image, on affiche la mire d'attente.
 const IMAGE_PERIMEE_MS: u64 = 2000;
 
-#[derive(Default)]
 pub struct Generateur {
+    creer: fn() -> windows::core::Result<MemoirePartagee>,
+    journal: fn(&str),
     memoire: Option<MemoirePartagee>,
     dernier_essai: Option<Instant>,
     copie: Vec<u8>,
@@ -19,18 +18,23 @@ pub struct Generateur {
 }
 
 impl Generateur {
+    /// `creer` crée la mémoire partagée, au premier besoin.
+    pub fn nouveau(creer: fn() -> windows::core::Result<MemoirePartagee>, journal: fn(&str)) -> Self {
+        Self { creer, journal, memoire: None, dernier_essai: None, copie: Vec::new(), numero: 0 }
+    }
+
     fn memoire(&mut self) -> Option<&MemoirePartagee> {
         if self.memoire.is_none() {
             let maintenant = Instant::now();
             let reessayer = self.dernier_essai.is_none_or(|t| maintenant - t > Duration::from_secs(2));
             if reessayer {
                 self.dernier_essai = Some(maintenant);
-                match MemoirePartagee::creer() {
+                match (self.creer)() {
                     Ok(m) => {
-                        journal("mémoire partagée prête");
+                        (self.journal)("mémoire partagée prête");
                         self.memoire = Some(m);
                     }
-                    Err(e) => journal(&format!("mémoire partagée impossible : {e}")),
+                    Err(e) => (self.journal)(&format!("mémoire partagée impossible : {e}")),
                 }
             }
         }

@@ -6,10 +6,10 @@ use windows::Win32::Foundation::{E_POINTER};
 use windows::Win32::Media::KernelStreaming::{IKsControl, PINNAME_VIDEO_CAPTURE};
 use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
+use ptw_image_partagee::{Generateur, MemoirePartagee};
 use windows::core::{ComObject, GUID, HRESULT, IUnknown, Interface, Ref, implement};
 
 use crate::commun::{Partage, deleguer_attributs, journal, paire, refuser_ks};
-use crate::generateur::Generateur;
 
 /// Résolutions proposées aux applications, la première étant celle par défaut.
 pub const RESOLUTIONS: [(u32, u32); 3] = [(1280, 720), (1920, 1080), (640, 480)];
@@ -90,7 +90,7 @@ impl Flux {
                     etat: MF_STREAM_STATE_STOPPED,
                     largeur: RESOLUTIONS[0].0,
                     hauteur: RESOLUTIONS[0].1,
-                    generateur: Generateur::default(),
+                    generateur: Generateur::nouveau(MemoirePartagee::creer, journal),
                 }),
             }))
         }
